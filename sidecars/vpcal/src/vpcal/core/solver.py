@@ -97,6 +97,9 @@ def pnp_initial_tracker_to_stage(
     M = np.eye(4)
     M[:3, :3] = R
     M[:3, 3] = tvec.ravel()
+    # PnP solves in the entrance-pupil frame (z_pupil = z_cam - ep); shift back
+    # to the camera origin frame used by the reprojection chain.
+    M[2, 3] += intr.entrance_pupil_offset_mm
 
     T_sdk = make_transform(np.asarray(best[0].track_q), np.asarray(best[0].track_t))
     T_C = make_transform(np.asarray(init_C[0]), np.asarray(init_C[1]))
@@ -201,10 +204,19 @@ def solve_calibration(
             prefer_cpp=False, lens_free=lens_free, diagnose_scale=False,
         )
         residuals = np.asarray(first.residuals_px, dtype=float)
+        sigmas = np.array(
+            [o.sigma_px if o.sigma_px > 0 else 1.0 for o in observations], dtype=float
+        )
+        if residuals.size == sigmas.size:
+            residuals = residuals / sigmas
+        # Whitened 2D Euclidean residual norms follow Rayleigh(sigma) under
+        # isotropic Gaussian pixel noise, whose median is sigma * sqrt(2*ln(2)).
+        # Using Gaussian 1.4826*MAD on non-negative norms underestimates sigma
+        # by ~33% and falsely clips ~13.7% of clean inliers.
         median = float(np.median(residuals)) if residuals.size else 0.0
-        mad = float(np.median(np.abs(residuals - median))) if residuals.size else 0.0
-        adaptive_scale = max(1.4826 * mad, 0.1)
-        _log.info("auto robust scale resolved to %.4f px", adaptive_scale)
+        rayleigh_sigma = median / float(np.sqrt(2.0 * np.log(2.0)))
+        adaptive_scale = max(rayleigh_sigma, 0.1)
+        _log.info("auto robust scale resolved to %.4f (whitened Rayleigh)", adaptive_scale)
         return solve_calibration(
             observations, intr,
             init_S=(np.asarray(first.tracker_to_stage_q), np.asarray(first.tracker_to_stage_t)),
@@ -384,4 +396,5 @@ def _solve_cpp(
         lens_std=lens_std,
         lens_corr=lens_corr,
         lens_corr_available=lens_corr_available,
+        resolved_robust_scale=float(robust_scale),
     )

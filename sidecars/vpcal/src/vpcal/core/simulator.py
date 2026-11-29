@@ -427,7 +427,10 @@ def marker_size_mm(screen: ScreenDefinition, markers_per_cabinet: int) -> float:
     """
     if markers_per_cabinet <= 1:
         return 0.9 * min(screen.cabinet_size)
-    return 0.55 * min(screen.cabinet_size) / 2
+    import math
+
+    side = max(2, math.ceil(math.sqrt(markers_per_cabinet)))
+    return 0.55 * min(screen.cabinet_size) / side
 
 
 def _marker_corner_uv(

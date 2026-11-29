@@ -258,3 +258,59 @@ def test_post_solve_keeps_observable_k1():
     assert post["params_kept"] == ["k1"]
     assert surviving.free_k1
     assert post["confidence"] == "medium"  # scipy backend caps at medium
+
+
+def test_gate_condition_number_none_fails_closed():
+    cfg = LensEstimateConfig(enabled=True, params={"k1"})
+    lf, pre = determine_lens_freedom(
+        cfg, default_lens(), [], default_intr(), refine_C=False,
+        baseline_rms_px=1.0, condition_number=None, angular_spread_deg=45.0,
+        sensor_regions={r: 5 for r in ("center", "top_left", "top_right", "bottom_left", "bottom_right")},
+    )
+    assert lf.free_names == []
+    assert pre["gates"]["condition_number"]["verdict"] == "fail"
+
+
+def test_post_solve_reverts_k2_when_k1_reverted():
+    cfg = LensEstimateConfig(enabled=True, params={"k1", "k2"}, correlation_limit=0.90)
+    lf = LensFreedom(free_k1=True, free_k2=True)
+    # k1 fails correlation gate (>0.90), while k2 alone looks ok (0.40) -> k2 must cascade-revert!
+    sr = _fake_result({"k1": -0.05, "k2": 0.01}, {"k1": 0.95, "k2": 0.40})
+    post, surviving = validate_lens_estimate(
+        lf, sr, cfg, baseline_rms_px=10.0, refined_rms_px=0.5, cross_subset_deltas=None,
+    )
+    assert "k1" in post["params_reverted"]
+    assert "k2" in post["params_reverted"]
+    assert not surviving.free_k1 and not surviving.free_k2
+
+
+def test_detector_order_corners_stable_at_45_deg_roll():
+    from vpcal.core.detector import _order_corners
+
+    # Square rotated by exact 45° (diamond): old argmin(sum)/argmin(diff) collapsed two corners.
+    c = np.array([100.0, 100.0])
+    r = 40.0
+    diamond = np.array([
+        [c[0], c[1] - r],
+        [c[0] + r, c[1]],
+        [c[0], c[1] + r],
+        [c[0] - r, c[1]],
+    ])
+    ordered = _order_corners(diamond)
+    # Must return 4 distinct vertices in cyclic order (no duplicates).
+    unique = {tuple(np.round(p, 3)) for p in ordered}
+    assert len(unique) == 4
+
+
+def test_simulator_marker_size_no_overlap_for_mpc_16():
+    from vpcal.core.simulator import marker_size_mm
+    from vpcal.models.screen import PlaneSection, ScreenDefinition
+
+    screen = ScreenDefinition(
+        name="w", unit="mm", cabinet_size=(500.0, 500.0), led_pixel_pitch_mm=2.8,
+        markers_per_cabinet=16,
+        sections=[PlaneSection(name="w", width_mm=1000, height_mm=1000, origin=[0, 0, 0])],
+    )
+    sz = marker_size_mm(screen, 16)
+    cell = 500.0 / 4.0  # 4x4 sub-grid
+    assert sz < cell * 0.8, f"mpc=16 marker_size_mm={sz} overlaps 4x4 sub-cell {cell}"

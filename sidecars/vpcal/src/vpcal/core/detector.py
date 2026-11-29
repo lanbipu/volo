@@ -66,14 +66,25 @@ def detector_config_for_mpc(markers_per_cabinet: int | None) -> DetectorConfig:
 
 
 def _order_corners(pts: NDArray[np.float64]) -> NDArray[np.float64]:
-    """Order 4 points as TL, TR, BR, BL (image convention, y down)."""
+    """Order 4 points as TL, TR, BR, BL (image convention, y down).
+
+    Uses centroid-relative polar angles — stable at any roll including the
+    ~45° degenerate case where the old argmin(sum)/argmin(diff) trick picks
+    the same vertex for both TL and TR (FIX-24).
+    """
     pts = pts.reshape(4, 2).astype(np.float64)
-    s = pts.sum(axis=1)
-    d = np.diff(pts, axis=1).ravel()
-    return np.array(
-        [pts[np.argmin(s)], pts[np.argmin(d)], pts[np.argmax(s)], pts[np.argmax(d)]],
-        dtype=np.float64,
+    cx, cy = pts.mean(axis=0)
+    angles = np.arctan2(pts[:, 1] - cy, pts[:, 0] - cx)
+    order = np.argsort(angles)
+    sorted_pts = pts[order]
+    sorted_angles = angles[order]
+    target = -3.0 * np.pi / 4.0
+    diffs = np.abs(
+        np.arctan2(np.sin(sorted_angles - target), np.cos(sorted_angles - target))
     )
+    start = int(np.argmin(diffs))
+    idx = [(start + i) % 4 for i in range(4)]
+    return sorted_pts[idx].astype(np.float64)
 
 
 def _threshold(gray: NDArray[np.uint8]) -> NDArray[np.uint8]:

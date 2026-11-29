@@ -104,6 +104,7 @@ class SolverResult:
     """κ of the normal equations JᵀJ at the solution (None if not computable)."""
     degraded_backend: bool = False
     scale_estimate: float | None = None
+    resolved_robust_scale: float | None = None
 
 
 # ── so(3) <-> quaternion ─────────────────────────────────────────────
@@ -148,7 +149,7 @@ def _build_observation_arrays(observations: list[Observation]) -> tuple[Array, A
         pixels[i] = (o.pixel_u, o.pixel_v)
         T_sdk = make_transform(np.asarray(o.track_q), np.asarray(o.track_t))
         inv_sdk[i] = invert_transform(T_sdk)
-        sigma[i, 0] = max(float(o.sigma_px), 1.0e-9)
+        sigma[i, 0] = float(o.sigma_px) if o.sigma_px > 0 else 1.0
     return world_h, pixels, inv_sdk, sigma
 
 
@@ -380,6 +381,7 @@ def solve(
         lens_corr_available=lens_corr_available,
         condition_number=condition_number,
         scale_estimate=(float(sol.x[scale_idx]) if scale_idx is not None else None),
+        resolved_robust_scale=float(robust_scale),
     )
 
 

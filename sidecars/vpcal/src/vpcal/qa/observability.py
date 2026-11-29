@@ -73,8 +73,12 @@ def determine_lens_freedom(
     margin_x = cfg.principal_point_margin_mm * intr.image_size[0] / lens.sensor_width_mm
     margin_y = cfg.principal_point_margin_mm * intr.image_size[1] / lens.sensor_height_mm
 
-    # Gate 1 — condition number → refuse ALL lens freedom.
-    kappa_ok = condition_number is None or condition_number < cfg.condition_number_limit
+    # Gate 1 — condition number → refuse ALL lens freedom (fail-closed if unavailable).
+    kappa_ok = (
+        condition_number is not None
+        and bool(np.isfinite(condition_number))
+        and condition_number < cfg.condition_number_limit
+    )
     gates["condition_number"] = {
         "value": condition_number, "threshold": cfg.condition_number_limit,
         "verdict": "pass" if kappa_ok else "fail",
@@ -86,9 +90,13 @@ def determine_lens_freedom(
         "sensor_corners_present": _corners_present(sensor_regions),
     }
     if not kappa_ok:
+        kappa_desc = (
+            "unavailable"
+            if condition_number is None or not np.isfinite(condition_number)
+            else f"κ={condition_number:.2e} ≥ {cfg.condition_number_limit:.0e}"
+        )
         flags.append(
-            f"ill-conditioned baseline (κ={condition_number:.2e} ≥ "
-            f"{cfg.condition_number_limit:.0e}); all lens params locked"
+            f"ill-conditioned baseline ({kappa_desc}); all lens params locked"
         )
         return (
             LensFreedom(focal_prior_weight=cfg.focal_prior_weight),
@@ -201,6 +209,12 @@ def validate_lens_estimate(
                             f"cross-subset |Δk1|={abs(dk1):.4g} unstable "
                             "(likely absorbing screen/tracking error)"
                         )
+
+    # Radial hierarchy guard: never keep higher-order k2 if k1 was reverted or locked.
+    if keep.get("k2", False) and not keep.get("k1", False):
+        keep["k2"] = False
+        verdicts["k2"]["kept"] = False
+        verdicts["k2"]["reasons"].append("k1 reverted/locked; cannot retain higher-order k2 alone")
 
     params_kept = [n for n in freed if keep[n]]
     params_reverted = [n for n in freed if not keep[n]]

@@ -411,39 +411,76 @@ def initialize_from_dlt(
     rvec = rvec.reshape(3).astype(np.float64)
     tvec = tvec.reshape(3).astype(np.float64)
 
-    # Orient so majority of points are in front of camera
-    R_chk, _ = cv2.Rodrigues(rvec)
-    cam_pts = (R_chk @ object_points.T).T + tvec
-    if float(np.mean(cam_pts[:, 2] > 0)) < 0.5:
-        rvec = -rvec
-        tvec = -tvec
-        R_chk, _ = cv2.Rodrigues(rvec)
-        cam_pts = (R_chk @ object_points.T).T + tvec
-    if float(np.mean(cam_pts[:, 2] > 0)) < 0.5:
+    # Verify cheirality: majority of object points must sit in front of the
+    # camera (z > 0). Never negate rvec (R(-rvec) == R^T, not a cheirality
+    # flip); instead compare the RQ pose already computed from P alongside
+    # SQPNP and ITERATIVE PnP candidates, failing loudly if points remain behind.
+    def _points_in_front(rv: Array, tv: Array) -> bool:
+        Rm, _ = cv2.Rodrigues(rv)
+        pts_c = (Rm @ object_points.T).T + tv
+        return float(np.mean(pts_c[:, 2] > 0)) >= 0.5
+
+    if not _points_in_front(rvec, tvec):
+        candidates: list[tuple[float, Array, Array]] = []
+        rv_rq, _ = cv2.Rodrigues(R)
+        rv_rq_1d = rv_rq.reshape(3).astype(np.float64)
+        tv_rq_1d = t.reshape(3).astype(np.float64)
+        if _points_in_front(rv_rq_1d, tv_rq_1d):
+            proj_s, _ = cv2.projectPoints(object_points, rv_rq_1d, tv_rq_1d, K, dist0)
+            rms_s = float(np.sqrt(np.mean(np.sum((proj_s.reshape(-1, 2) - image_points) ** 2, axis=1))))
+            candidates.append((rms_s, rv_rq_1d, tv_rq_1d))
+        for pnp_flag in (cv2.SOLVEPNP_SQPNP, cv2.SOLVEPNP_ITERATIVE):
+            try:
+                ok_it, rv_it, tv_it = cv2.solvePnP(
+                    object_points.astype(np.float64),
+                    image_points.astype(np.float64),
+                    K,
+                    dist0,
+                    flags=pnp_flag,
+                )
+            except cv2.error:
+                continue
+            if ok_it:
+                rv_it_1d = rv_it.reshape(3).astype(np.float64)
+                tv_it_1d = tv_it.reshape(3).astype(np.float64)
+                if _points_in_front(rv_it_1d, tv_it_1d):
+                    proj_it, _ = cv2.projectPoints(object_points, rv_it_1d, tv_it_1d, K, dist0)
+                    rms_it = float(np.sqrt(np.mean(np.sum((proj_it.reshape(-1, 2) - image_points) ** 2, axis=1))))
+                    candidates.append((rms_it, rv_it_1d, tv_it_1d))
+        if candidates:
+            candidates.sort(key=lambda item: item[0])
+            _, rvec, tvec = candidates[0]
+    if not _points_in_front(rvec, tvec):
         raise SingleViewUnobservable(
             "DLT/RQ initialization places majority of points behind camera",
             details={"dlt_condition": condition, "dlt_rms_px": rms},
         )
 
     # Quick init reprojection sanity: if terrible, seed focal from weak guess + PnP again
+    # (only accept the retry if it satisfies cheirality and improves reprojection).
     proj, _ = cv2.projectPoints(object_points, rvec, tvec, K, dist0)
     init_rms = float(np.sqrt(np.mean(np.sum((proj.reshape(-1, 2) - image_points) ** 2, axis=1))))
     if init_rms > 50.0 and weak_focal_guess_px and weak_focal_guess_px > 0:
-        K[0, 0] = K[1, 1] = float(weak_focal_guess_px)
-        ok, rvec, tvec = cv2.solvePnP(
+        K_try = K.copy()
+        K_try[0, 0] = K_try[1, 1] = float(weak_focal_guess_px)
+        ok2, rv2, tv2 = cv2.solvePnP(
             object_points.astype(np.float64),
             image_points.astype(np.float64),
-            K,
+            K_try,
             dist0,
             flags=cv2.SOLVEPNP_EPNP,
         )
-        if ok:
-            rvec = rvec.reshape(3).astype(np.float64)
-            tvec = tvec.reshape(3).astype(np.float64)
-            proj, _ = cv2.projectPoints(object_points, rvec, tvec, K, dist0)
-            init_rms = float(
-                np.sqrt(np.mean(np.sum((proj.reshape(-1, 2) - image_points) ** 2, axis=1)))
-            )
+        if ok2:
+            rv2_1d = rv2.reshape(3).astype(np.float64)
+            tv2_1d = tv2.reshape(3).astype(np.float64)
+            if _points_in_front(rv2_1d, tv2_1d):
+                K = K_try
+                rvec = rv2_1d
+                tvec = tv2_1d
+                proj, _ = cv2.projectPoints(object_points, rvec, tvec, K, dist0)
+                init_rms = float(
+                    np.sqrt(np.mean(np.sum((proj.reshape(-1, 2) - image_points) ** 2, axis=1)))
+                )
 
     diagnostics = {
         "dlt_condition": condition,
@@ -921,27 +958,54 @@ def refine_model(
             details={"x": result.x.tolist()},
         )
 
-    # Covariance from approximate J^T J
-    jac = result.jac
-    JTJ = jac.T @ jac
-    # Column normalize for condition
-    col_norm = np.linalg.norm(JTJ, axis=0)
-    col_norm = np.where(col_norm > 0, col_norm, 1.0)
-    JTJ_n = JTJ / col_norm / col_norm[:, None]
+    # Covariance from Huber-IRLS-weighted & column-normalized J^T J:
+    # 1) scipy least_squares returns unweighted result.jac even under loss="huber",
+    #    so apply Huber IRLS weights sqrt(min(1, f_scale/|r|)) to Jacobian rows so
+    #    gross outliers don't artificially shrink covariance.
+    # 2) Estimate residual variance s^2 ONLY from the 2*N data reprojection rows
+    #    (excluding M2/M3 prior regularization rows, which would otherwise inflate
+    #    param_std by >5x on off-center principal points).
+    # 3) Compute correlation matrix directly from scale-invariant cov_n = pinv(JTJ_n)
+    #    so exact/noiseless fits (s2 == 0) still report parameter correlations and
+    #    keep _correlation_lock active.
+    r_fun = np.asarray(result.fun, dtype=np.float64).ravel()
+    w_huber = np.where(np.abs(r_fun) <= 2.0, 1.0, 2.0 / np.maximum(np.abs(r_fun), 1e-12))
+    jac_w = result.jac * np.sqrt(w_huber)[:, None]
+    JTJ = jac_w.T @ jac_w
+    diag_scale = np.sqrt(np.maximum(np.diag(JTJ), 1e-30))
+    scale_outer = np.outer(diag_scale, diag_scale)
+    JTJ_n = JTJ / scale_outer
+
+    n_data_rows = 2 * len(pixels)
+    r_data = r_fun[:n_data_rows]
+    r_med = float(np.median(r_data)) if r_data.size else 0.0
+    mad_sigma = 1.4826 * float(np.median(np.abs(r_data - r_med))) if r_data.size else 0.0
+    inlier_cut = max(6.0, 4.0 * mad_sigma)  # 3 * f_scale(=2.0) or 4*MAD
+    inlier_mask = np.abs(r_data) <= inlier_cut
+    r_use = r_data[inlier_mask]
+    dof = int(r_use.size) - len(names)
+    s2 = float(np.dot(r_use, r_use)) / dof if dof > 0 else float("nan")
+
+    cov_n = np.full((len(names), len(names)), np.nan)
     try:
         eig = np.linalg.eigvalsh(JTJ_n)
-        eig = eig[eig > 0]
-        hess_cond = float(eig.max() / eig.min()) if len(eig) else float("inf")
-        cov = np.linalg.pinv(JTJ)
+        max_eig = float(eig.max()) if eig.size else 0.0
+        min_eig = float(eig.min()) if eig.size else 0.0
+        if max_eig <= 0.0 or min_eig <= 1e-12 * max(max_eig, 1e-30):
+            hess_cond = float("inf")
+        else:
+            hess_cond = float(max_eig / min_eig)
+        cov_n = np.linalg.pinv(JTJ_n)
+        cov = s2 * (cov_n / scale_outer) if np.isfinite(s2) else np.full((len(names), len(names)), np.nan)
     except np.linalg.LinAlgError:
         hess_cond = float("inf")
         cov = np.full((len(names), len(names)), np.nan)
 
     std = np.sqrt(np.clip(np.diag(cov), 0, None))
-    corr = np.full_like(cov, np.nan)
+    std_n = np.sqrt(np.clip(np.diag(cov_n), 0, None))
     with np.errstate(invalid="ignore", divide="ignore"):
-        outer = np.outer(std, std)
-        corr = np.where(outer > 0, cov / outer, np.nan)
+        outer_n = np.outer(std_n, std_n)
+        corr = np.where(outer_n > 0, cov_n / outer_n, np.nan)
 
     pred = _project_world(world, state, image_size)
     rms = float(np.sqrt(np.mean(np.sum((pred - pixels) ** 2, axis=1))))

@@ -22,7 +22,7 @@ from pathlib import Path
 
 import numpy as np
 
-from vpcal.core.coordinates import to_ue_transform
+from vpcal.core.coordinates import camera_from_tracker_rh_opencv_to_ue, to_ue_transform
 from vpcal.core.transforms import make_transform, transform_to_qt
 from vpcal.models.screen import ScreenDefinition
 
@@ -39,9 +39,15 @@ def _section_vertices_cm(section) -> list[list[float]]:
     return [(_MM_TO_CM * np.asarray(section.uv_to_world(u, v))).tolist() for u, v in _QUAD_UV]
 
 
-def _transform_to_ue_cm(q: list[float], t: list[float]) -> dict:
-    """Internal RH (q, t mm) → UE (q, t cm) location/rotation dict."""
-    T_ue = to_ue_transform(make_transform(q, t))
+def _transform_to_ue_cm(q: list[float], t: list[float], *, camera_side_opencv: bool = False) -> dict:
+    """Internal RH (q, t mm) → UE (q, t cm) location/rotation dict.
+
+    When ``camera_side_opencv=True`` (for ``tracker_to_camera = T_C_from_B``),
+    the output side is converted from OpenCV camera axes (+X right, +Y down,
+    +Z fwd) to UE camera axes (+X fwd, +Y right, +Z up).
+    """
+    T = make_transform(q, t)
+    T_ue = camera_from_tracker_rh_opencv_to_ue(T) if camera_side_opencv else to_ue_transform(T)
     q_ue, t_ue = transform_to_qt(T_ue)
     return {
         "location_cm": (np.asarray(t_ue) * _MM_TO_CM).tolist(),
@@ -70,7 +76,10 @@ def build_ndisplay_config(screen: ScreenDefinition, result: dict) -> dict:
         "tracker_to_stage": _transform_to_ue_cm(
             result["tracker_to_stage"]["rotation"], result["tracker_to_stage"]["translation"]),
         "tracker_to_camera": _transform_to_ue_cm(
-            result["tracker_to_camera"]["rotation"], result["tracker_to_camera"]["translation"]),
+            result["tracker_to_camera"]["rotation"],
+            result["tracker_to_camera"]["translation"],
+            camera_side_opencv=True,
+        ),
     }]
     return {
         "schema_version": SCHEMA_VERSION,

@@ -50,6 +50,21 @@ _M3: dict[str, Array] = {
 # M_ue_from_rh == M_rh_from_ue (diag(1,-1,1) is self-inverse); used for export.
 M3_UE_FROM_RH: Array = np.diag([1.0, -1.0, 1.0])
 
+# Proper rotation (det = +1) between the OpenCV camera frame (+X right, +Y down,
+# +Z forward) and the internal RH camera frame (+X forward, +Y left, +Z up):
+#   +X_cv (right)   -> -Y_rh = [ 0, -1,  0]
+#   +Y_cv (down)    -> -Z_rh = [ 0,  0, -1]
+#   +Z_cv (forward) -> +X_rh = [ 1,  0,  0]
+M3_RH_FROM_OPENCV: Array = np.array(
+    [[0.0, 0.0, 1.0], [-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]], dtype=np.float64
+)
+M3_OPENCV_FROM_RH: Array = M3_RH_FROM_OPENCV.T.copy()
+
+_M4_RH_FROM_OPENCV: Array = np.eye(4, dtype=np.float64)
+_M4_RH_FROM_OPENCV[:3, :3] = M3_RH_FROM_OPENCV
+_M4_OPENCV_FROM_RH: Array = np.eye(4, dtype=np.float64)
+_M4_OPENCV_FROM_RH[:3, :3] = M3_OPENCV_FROM_RH
+
 
 def m_rh_from_source(source: str, custom_transform: list[list[float]] | None = None) -> Array:
     """Return the 4x4 ``M_rh_from_<source>`` for a coordinate-system name."""
@@ -124,6 +139,27 @@ def matrix_to_opentrackio_euler(R: Array) -> tuple[float, float, float]:
     roll = np.arctan2(-R[2, 0], R[2, 2])
     pan = np.arctan2(-R[0, 1], R[1, 1])
     return float(np.degrees(pan)), float(np.degrees(tilt)), float(np.degrees(roll))
+
+
+def matrix_to_ue_euler(R_ue: Array) -> tuple[float, float, float]:
+    """Extract Unreal Engine ``(yaw/pan, pitch/tilt, roll)`` degrees from a UE
+    camera-to-world rotation matrix (X-forward, Y-right, Z-up, matching UE
+    ``FRotationMatrix`` / ``FRotator`` conventions).
+
+    Columns of ``R_ue`` are ``[Forward_X, Right_Y, Up_Z]`` expressed in UE world:
+      - ``R_ue[:, 0] = [cos(P)*cos(Y), cos(P)*sin(Y), sin(P)]``
+      - ``R_ue[2, 1] = -sin(R)*cos(P)``, ``R_ue[2, 2] = cos(R)*cos(P)``
+    """
+    R = np.asarray(R_ue, dtype=np.float64)
+    sp = float(np.clip(R[2, 0], -1.0, 1.0))
+    pitch = np.arcsin(sp)
+    if abs(sp) >= 1.0 - 1e-12:
+        roll = 0.0
+        yaw = np.arctan2(-R[0, 1], R[1, 1])
+    else:
+        yaw = np.arctan2(R[1, 0], R[0, 0])
+        roll = np.arctan2(-R[2, 1], R[2, 2])
+    return float(np.degrees(yaw)), float(np.degrees(pitch)), float(np.degrees(roll))
 
 
 def _require_proper_rotation(M3: Array, *, context: str, allow_reflection: bool = False) -> None:
@@ -206,10 +242,76 @@ def to_opentrackio_transform(T_rh: Array) -> Array:
     """Convert a 4x4 transform from the internal frame to the OpenTrackIO frame.
 
     ``T_otio = M4 · T_rh · M4^-1`` with ``M4[:3,:3] = M_rh_from_opentrackio^T``
-    (proper rotation, so the inverse is the transpose).
+    (proper rotation, so the inverse is the transpose).  Valid when BOTH sides
+    of ``T_rh`` live in the internal RH frame (e.g. stage←tracker-origin).
     """
     M4 = np.eye(4, dtype=np.float64)
     M4[:3, :3] = _M3["opentrackio"].T
     M4_inv = np.eye(4, dtype=np.float64)
     M4_inv[:3, :3] = _M3["opentrackio"]
     return M4 @ T_rh @ M4_inv
+
+
+def camera_pose_rh_opencv_to_opentrackio(T_S_from_C_cv: Array) -> Array:
+    """Convert internal ``T_S_from_C`` (RH stage ← OpenCV camera) to OpenTrackIO.
+
+    In OpenTrackIO, a zero-rotation camera (`pan=tilt=roll=0`) faces `+Y_otio`
+    with `+X_otio` right and `+Z_otio` up, whereas ``T_S_from_C_cv`` has its
+    right side in the OpenCV camera frame (`+X right, +Y down, +Z forward`).
+    First convert the camera side to internal RH (`T @ M4_cv_from_rh`), then
+    apply the OpenTrackIO basis similarity transform.
+    """
+    return to_opentrackio_transform(T_S_from_C_cv @ _M4_OPENCV_FROM_RH)
+
+
+def opentrackio_camera_pose_to_rh_opencv(T_S_from_C_otio: Array) -> Array:
+    """Inverse of :func:`camera_pose_rh_opencv_to_opentrackio`."""
+    M = m_rh_from_source("opentrackio")
+    T_S_from_C_rh = M @ T_S_from_C_otio @ np.linalg.inv(M)
+    return T_S_from_C_rh @ _M4_RH_FROM_OPENCV
+
+
+def camera_pose_rh_opencv_to_ue(T_S_from_C_cv: Array) -> Array:
+    """Convert internal ``T_S_from_C`` (RH stage ← OpenCV camera) to Unreal Engine.
+
+    In UE, a zero-rotation camera faces `+X_ue` with `+Y_ue` right and `+Z_ue` up.
+    Returns a proper rotation (det +1) because both stage and camera reflections
+    cancel (`det(M_ue_from_rh) * det(M_cv_from_ue_cam) = (-1)*(-1) = +1`).
+    """
+    return to_ue_transform(T_S_from_C_cv @ _M4_OPENCV_FROM_RH)
+
+
+def _linear_basis_4x4(M_rh_from_src: Array) -> tuple[Array, Array]:
+    """Extract pure linear basis change ``M_lin`` (zero translation) and its inverse.
+
+    Local body-frame offsets (hand-eye ``T_C_from_B``) transform ONLY under the
+    linear axis mapping ``M3``, never by the world-origin translation ``Mt`` in
+    a custom transform (which applies only to tracker-origin world positions).
+    """
+    M3 = np.asarray(M_rh_from_src, dtype=np.float64)[:3, :3]
+    M_lin = np.eye(4, dtype=np.float64)
+    M_lin[:3, :3] = M3
+    M_lin_inv = np.eye(4, dtype=np.float64)
+    M_lin_inv[:3, :3] = M3.T
+    return M_lin, M_lin_inv
+
+
+def camera_from_tracker_rh_opencv_to_source(T_C_cv_from_B_rh: Array, M_rh_from_src: Array) -> Array:
+    """Convert ``T_C_from_B`` (OpenCV camera ← RH tracker body) to a target source frame.
+
+    Left side converts from OpenCV camera to source camera convention via
+    ``M_lin_inv @ M4_rh_from_cv``; right side converts tracker body via ``M_lin``.
+    """
+    M_lin, M_lin_inv = _linear_basis_4x4(M_rh_from_src)
+    return M_lin_inv @ _M4_RH_FROM_OPENCV @ T_C_cv_from_B_rh @ M_lin
+
+
+def camera_from_tracker_source_to_rh_opencv(T_C_src_from_B_src: Array, M_rh_from_src: Array) -> Array:
+    """Inverse of :func:`camera_from_tracker_rh_opencv_to_source`."""
+    M_lin, M_lin_inv = _linear_basis_4x4(M_rh_from_src)
+    return _M4_OPENCV_FROM_RH @ M_lin @ T_C_src_from_B_src @ M_lin_inv
+
+
+def camera_from_tracker_rh_opencv_to_ue(T_C_cv_from_B_rh: Array) -> Array:
+    """Convert ``T_C_from_B`` (OpenCV camera ← RH tracker body) to UE camera ← UE tracker body."""
+    return camera_from_tracker_rh_opencv_to_source(T_C_cv_from_B_rh, m_rh_from_source("unreal"))

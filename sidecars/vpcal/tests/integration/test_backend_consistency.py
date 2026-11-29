@@ -125,3 +125,24 @@ def test_cpp_python_residuals_bit_level_with_entrance_pupil_offset():
     # case, or this test would pass vacuously.
     zero_res = _python_residuals(observations, T_S, T_C, INTR)
     assert not np.allclose(py_res, zero_res)
+
+
+@pytest.mark.skipif(not cpp_available(), reason="C++ solver not built")
+def test_cpp_python_rotation_covariance_matches_clean_data():
+    """Ceres QuaternionManifold half-angle tangent space (2*std) must match SciPy rotation std dev.
+
+    Uses outlier-free Gaussian noise with robust_loss='none' so robust-loss
+    aggregation differences do not perturb covariance parity.
+    """
+    from vpcal.core.solver import solve_calibration
+
+    observations = _observations(seed=13)
+    res_cpp = solve_calibration(observations, INTR, robust_loss="none", prefer_cpp=True)
+    res_py = solve_calibration(observations, INTR, robust_loss="none", prefer_cpp=False)
+    assert res_cpp.solver_backend == "ceres"
+    assert res_cpp.covariance_std is not None and res_py.covariance_std is not None
+    for k in ("tx_mm", "ty_mm", "tz_mm", "rx_deg", "ry_deg", "rz_deg"):
+        c_val = res_cpp.covariance_std[k]
+        p_val = res_py.covariance_std[k]
+        rel = abs(c_val - p_val) / max(p_val, 1e-9)
+        assert rel < 0.05, f"covariance mismatch on {k}: ceres={c_val:.6f} vs scipy={p_val:.6f} (rel={rel:.3f})"

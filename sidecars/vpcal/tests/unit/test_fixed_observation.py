@@ -208,3 +208,17 @@ def test_write_artifact(tmp_path: Path):
 def test_synthetic_sweep_report():
     report = run_synthetic_sweep()
     assert report["thresholds_ok"], report
+
+
+def test_param_std_scales_linearly_with_pixel_noise():
+    """Covariance must scale by residual variance s^2 from result.fun (not raw pinv(JTJ))."""
+    scene_lo = make_two_plane_scene(nu=9, nv=7, noise_px=0.10, seed=12)
+    scene_hi = make_two_plane_scene(nu=9, nv=7, noise_px=0.80, seed=12)
+    res_lo = solve_fixed_observation(scene_to_input(scene_lo))
+    res_hi = solve_fixed_observation(scene_to_input(scene_hi))
+    # focal_rel_std is derived directly from cov = s^2 * pinv(JTJ_n) / scale_outer:
+    # an 8x increase in pixel noise must produce ~8x larger focal_rel_std.
+    std_lo = res_lo.observability["gates"]["focal_rel_std"]["value"]
+    std_hi = res_hi.observability["gates"]["focal_rel_std"]["value"]
+    ratio = std_hi / max(std_lo, 1e-12)
+    assert 4.0 < ratio < 16.0, f"expected ~8x std scaling, got {ratio:.2f} ({std_lo} vs {std_hi})"

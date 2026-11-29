@@ -64,9 +64,9 @@ def extract_opentrackio_lens_fields(sample: dict[str, Any]) -> dict[str, Any]:
                 if len(radial) > 2:
                     out["distortion_k3"] = float(radial[2]) * f6
                 if len(tangential) > 0:
-                    out["distortion_p1"] = float(tangential[0]) * f2
+                    out["distortion_p1"] = float(tangential[0]) * F
                 if len(tangential) > 1:
-                    out["distortion_p2"] = float(tangential[1]) * f2
+                    out["distortion_p2"] = float(tangential[1]) * F
             except (TypeError, ValueError):
                 pass
 

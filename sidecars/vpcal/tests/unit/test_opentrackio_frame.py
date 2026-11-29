@@ -11,20 +11,25 @@ import json
 import numpy as np
 
 from vpcal.core.coordinates import (
+    M3_RH_FROM_OPENCV,
     m_rh_from_source,
     to_opentrackio_transform,
 )
 from vpcal.core.simulator import default_lens
+from vpcal.core.transforms import matrix_to_quat
 from vpcal.io.export.opentrackio import export_opentrackio
+from vpcal.models.lens import BrownConradyDistortion
+from vpcal.models.tracking import extract_opentrackio_lens_fields
 
 IDENT = (np.array([1.0, 0, 0, 0]), np.zeros(3))
 
 
 def test_spec_frame_y_is_camera_forward(tmp_path):
-    """Identity camera attitude (internal +X forward) → pan=tilt=roll=0 (+Y fwd)."""
+    """Level forward-facing OpenCV camera (+Z_cv along +X_rh, -Y_cv along +Z_rh)
+    must export to OpenTrackIO pan=tilt=roll=0 (+Y_otio forward, +Z_otio up)."""
     out = tmp_path / "otio.jsonl"
-    # Camera at internal (2000, 300, 1500) mm, identity attitude.
-    tp = [(0, 0.0, np.array([1.0, 0, 0, 0]), np.array([2000.0, 300.0, 1500.0]))]
+    q_level_fwd = matrix_to_quat(M3_RH_FROM_OPENCV)
+    tp = [(0, 0.0, q_level_fwd, np.array([2000.0, 300.0, 1500.0]))]
     export_opentrackio(tp, IDENT, IDENT, default_lens(), out)
     s = json.loads(out.read_text().splitlines()[0])
     tr = s["transforms"][0]
@@ -36,6 +41,26 @@ def test_spec_frame_y_is_camera_forward(tmp_path):
     assert abs(tr["translation"]["x"] - (-0.3)) < 1e-12
     assert abs(tr["translation"]["y"] - 2.0) < 1e-12
     assert abs(tr["translation"]["z"] - 1.5) < 1e-12
+
+
+def test_tangential_distortion_scaled_by_focal_length(tmp_path):
+    """OpenLensIO tangential coeffs have units mm^-1 (p_i / F, NOT p_i / F^2)."""
+    out = tmp_path / "otio_tan.jsonl"
+    lens = default_lens().model_copy(
+        update={
+            "focal_length_mm": 35.0,
+            "distortion": BrownConradyDistortion(k1=-0.06, k2=0.01, k3=-0.002, p1=0.0021, p2=-0.0014),
+        }
+    )
+    q_level_fwd = matrix_to_quat(M3_RH_FROM_OPENCV)
+    tp = [(0, 0.0, q_level_fwd, np.zeros(3))]
+    export_opentrackio(tp, IDENT, IDENT, lens, out)
+    s = json.loads(out.read_text().splitlines()[0])
+    dist = s["lens"]["distortion"][0]
+    np.testing.assert_allclose(dist["tangential"], [0.0021 / 35.0, -0.0014 / 35.0], atol=1e-12)
+    extracted = extract_opentrackio_lens_fields(s)
+    assert abs(extracted["distortion_p1"] - 0.0021) < 1e-12
+    assert abs(extracted["distortion_p2"] - (-0.0014)) < 1e-12
 
 
 def test_to_opentrackio_transform_roundtrip():
@@ -97,9 +122,18 @@ def test_negative_shifted_timestamp_is_rejected(tmp_path):
 
 
 def test_ue_frame_optin_flagged(tmp_path):
-    """--frame ue keeps the legacy UE path but flags it as non-spec in notes."""
+    """--frame ue keeps the legacy UE path, flags NON-SPEC, and uses UE X-forward Euler axes."""
     out = tmp_path / "otio_ue.jsonl"
-    tp = [(0, 0.0, np.array([1.0, 0, 0, 0]), np.array([2000.0, 300.0, 1500.0]))]
+    # Pure +30 deg nose-up camera pitch in RH (+X fwd, +Y left, +Z up) = Ry(-30 deg).
+    ang = np.radians(-30.0)
+    R_pitch_up = np.array([
+        [np.cos(ang), 0.0, np.sin(ang)],
+        [0.0, 1.0, 0.0],
+        [-np.sin(ang), 0.0, np.cos(ang)],
+    ])
+    # Express the OpenCV camera axes (+Z optical fwd, +X right, +Y down) under R_pitch_up.
+    q_cam_cv = matrix_to_quat(R_pitch_up @ M3_RH_FROM_OPENCV)
+    tp = [(0, 0.0, q_cam_cv, np.array([2000.0, 300.0, 1500.0]))]
     export_opentrackio(tp, IDENT, IDENT, default_lens(), out, frame="ue")
     s = json.loads(out.read_text().splitlines()[0])
     assert "NON-SPEC" in s["tracker"]["notes"]
@@ -108,3 +142,7 @@ def test_ue_frame_optin_flagged(tmp_path):
     assert abs(tr["translation"]["x"] - 2.0) < 1e-12
     assert abs(tr["translation"]["y"] - (-0.3)) < 1e-12
     assert abs(tr["translation"]["z"] - 1.5) < 1e-12
+    # Pure +30 deg pitch must land on tilt (NOT swapped onto roll).
+    assert abs(tr["rotation"]["pan"]) < 1e-6
+    assert abs(tr["rotation"]["tilt"] - 30.0) < 1e-6
+    assert abs(tr["rotation"]["roll"]) < 1e-6

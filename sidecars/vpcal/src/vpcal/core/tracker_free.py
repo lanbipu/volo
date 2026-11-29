@@ -428,17 +428,51 @@ def _solve_pnp(
     img_pts: NDArray[np.float64],
     camera_matrix: NDArray[np.float64],
     dist_coeffs: NDArray[np.float64],
+    *,
+    preserve_frame: bool = False,
 ) -> ScreenPose | None:
+    """Solve camera pose from 3D–2D correspondences.
+
+    When ``preserve_frame=False`` (legacy single-screen ``spatial_solve`` /
+    ``verify_pose`` convention), Y-constant planar screens are remapped via
+    :func:`_to_planar` and the returned pose lives in that planar frame.
+    When ``preserve_frame=True`` (used by ``solve_stage_pose``), coplanar 3D
+    targets are mapped to a local orthonormal Z=0 basis for IPPE and then
+    transformed cleanly BACK into the original 3D frame so reprojections and
+    cross-screen comparisons share one consistent coordinate system.
+    """
     if len(obj_pts) < 4:
         return None
-    obj = _to_planar(obj_pts).astype(np.float64)
+    raw_obj = obj_pts.astype(np.float64)
     img = img_pts.astype(np.float64)
+    plane_origin: NDArray[np.float64] | None = None
+    plane_basis: NDArray[np.float64] | None = None
+    if preserve_frame:
+        center = raw_obj.mean(axis=0)
+        centered = raw_obj - center
+        _, svals, vt = np.linalg.svd(centered, full_matrices=True)
+        if svals[0] > 1e-9 and svals[1] / svals[0] > 1e-5 and svals[2] / svals[0] < 1e-5:
+            Q = vt.T.copy()  # columns = [u_hat, v_hat, n_hat]
+            if np.linalg.det(Q) < 0:
+                Q[:, 2] *= -1.0
+            local = centered @ Q
+            local[:, 2] = 0.0
+            obj = local
+            plane_origin = center
+            plane_basis = Q
+        else:
+            obj = raw_obj
+    else:
+        obj = _to_planar(raw_obj).astype(np.float64)
     is_planar = np.ptp(obj[:, 2]) < 1e-6
     flag = cv2.SOLVEPNP_IPPE if is_planar and len(obj) >= 4 else cv2.SOLVEPNP_ITERATIVE
     ambiguous = False
     ratio = None
     if flag == cv2.SOLVEPNP_IPPE:
-        result = cv2.solvePnPGeneric(obj, img, camera_matrix, dist_coeffs, flags=flag)
+        try:
+            result = cv2.solvePnPGeneric(obj, img, camera_matrix, dist_coeffs, flags=flag)
+        except cv2.error:
+            return None
         ok, rvecs, tvecs = result[:3]
         if not ok or not rvecs:
             return None
@@ -459,6 +493,14 @@ def _solve_pnp(
     if not ok:
         return None
     rvec, tvec = cv2.solvePnPRefineLM(obj, img, camera_matrix, dist_coeffs, rvec, tvec)
+    if plane_basis is not None and plane_origin is not None:
+        # P_cam = R_local @ (Q^T @ (P_3d - origin)) + t_local
+        #       = (R_local @ Q^T) @ P_3d + (t_local - R_local @ Q^T @ origin)
+        R_local, _ = cv2.Rodrigues(rvec)
+        R_3d = R_local @ plane_basis.T
+        t_3d = tvec.reshape(3) - R_3d @ plane_origin
+        rvec, _ = cv2.Rodrigues(R_3d)
+        tvec = t_3d.reshape(3, 1)
     return ScreenPose(
         rvec=rvec, tvec=tvec, ambiguous=ambiguous,
         candidate_error_ratio=ratio,
@@ -855,7 +897,9 @@ def solve_stage_pose(
 
         target_obj = obj_pts[target_indices]
         target_img = img_pts[target_indices]
-        independent = _solve_pnp(target_obj, target_img, camera_matrix, dist)
+        independent = _solve_pnp(
+            target_obj, target_img, camera_matrix, dist, preserve_frame=True
+        )
         if independent is not None and not independent.ambiguous:
             target_projected, _ = cv2.projectPoints(
                 target_obj, independent.rvec, independent.tvec, camera_matrix, dist

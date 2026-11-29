@@ -116,6 +116,31 @@ def test_handeye_degenerate_pure_translation_raises():
         closed_form_handeye(obs, INTR)
 
 
+def test_handeye_recovers_exact_pose_with_entrance_pupil_offset():
+    """Non-zero entrance_pupil_offset_mm must not bias hand-eye translation."""
+    from dataclasses import replace
+
+    intr_ep = replace(INTR, entrance_pupil_offset_mm=45.0)
+    rng = np.random.default_rng(21)
+    gt = _gt_with_handeye(rng, rot_deg=20.0, trans_mm=40.0)
+    poses = generate_camera_poses(_screen(), 10, rng)
+    obs, _tp, _vis = forward_observations(_screen(), intr_ep, gt, poses, markers_per_cabinet=4, rng=rng)
+    he = closed_form_handeye(obs, intr_ep)
+    t_err = float(np.linalg.norm(he.camera_from_tracker_t - gt.camera_from_tracker_t))
+    assert t_err < 2.0, f"entrance pupil bias leaked into hand-eye translation: {t_err:.2f} mm"
+
+
+def test_solver_auto_robust_scale_sets_numeric_resolved_scale():
+    """robust_scale='auto' resolves numerically and prevents TypeError in pipeline reporting."""
+    rng = np.random.default_rng(19)
+    gt = random_ground_truth(rng)
+    poses = generate_camera_poses(_screen(), 6, rng)
+    obs, _tp, _vis = forward_observations(_screen(), INTR, gt, poses, markers_per_cabinet=4, noise_px=0.5, rng=rng)
+    res = solve_calibration(obs, INTR, robust_scale="auto", prefer_cpp=False)
+    assert isinstance(res.resolved_robust_scale, float)
+    assert res.resolved_robust_scale >= 0.1
+
+
 def test_pipeline_auto_handeye_with_refine(tmp_path):
     """End-to-end: refine_C on + no user prior + perturbed ground-truth
     hand-eye → the pipeline auto-applies the closed-form init, recovers the

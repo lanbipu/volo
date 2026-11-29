@@ -131,9 +131,12 @@ SolverResult solve(const std::vector<Observation>& observations,
             result.tracker_to_stage_covariance[0] = sigma * std::sqrt(std::abs(cov_ts[0]));
             result.tracker_to_stage_covariance[1] = sigma * std::sqrt(std::abs(cov_ts[4]));
             result.tracker_to_stage_covariance[2] = sigma * std::sqrt(std::abs(cov_ts[8]));
-            result.tracker_to_stage_covariance[3] = sigma * std::sqrt(std::abs(cov_qs[0])) * rad2deg;
-            result.tracker_to_stage_covariance[4] = sigma * std::sqrt(std::abs(cov_qs[4])) * rad2deg;
-            result.tracker_to_stage_covariance[5] = sigma * std::sqrt(std::abs(cov_qs[8])) * rad2deg;
+            // QuaternionManifold::Plus constructs dq = [cos(|delta|), sinc(|delta|)*delta]
+            // (|delta| = theta/2), so tangent-space std dev is theta/2 in rad;
+            // multiply by 2.0 to obtain full rotation std dev matching scipy.
+            result.tracker_to_stage_covariance[3] = 2.0 * sigma * std::sqrt(std::abs(cov_qs[0])) * rad2deg;
+            result.tracker_to_stage_covariance[4] = 2.0 * sigma * std::sqrt(std::abs(cov_qs[4])) * rad2deg;
+            result.tracker_to_stage_covariance[5] = 2.0 * sigma * std::sqrt(std::abs(cov_qs[8])) * rad2deg;
             result.covariance_available = true;
         }
     } catch (...) {

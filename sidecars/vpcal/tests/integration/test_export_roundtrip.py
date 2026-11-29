@@ -40,9 +40,10 @@ def test_opentrackio_roundtrip_nonidentity(tmp_path):
     assert n == len(tracker_poses)
 
     # Re-import through the real OpenTrackIO importer (load_tracking composes the
-    # chain + decodes the spec's intrinsic-ZXY euler), convert spec frame→RH,
-    # reproject.  No custom coordinate-system declaration: the exported file is
-    # in the OpenTrackIO spec frame and reads back via the built-in source.
+    # chain + decodes the spec's intrinsic-ZXY euler), convert spec frame→RH
+    # and right-multiply by M_rh_from_opencv to recover the OpenCV camera axes
+    # (+X right, +Y down, +Z fwd) before reprojecting.
+    from vpcal.core.coordinates import _M4_RH_FROM_OPENCV
     from vpcal.io.tracking_io import load_tracking, to_internal_pose
 
     by_frame: dict[int, list] = {}
@@ -52,7 +53,8 @@ def test_opentrackio_roundtrip_nonidentity(tmp_path):
     for frame in load_tracking(out):
         fid = frame.frame_id
         q_rh, t_rh = to_internal_pose(frame, "opentrackio")
-        T_C_from_S = invert_transform(make_transform(q_rh, t_rh))
+        T_S_from_C_cv = make_transform(q_rh, t_rh) @ _M4_RH_FROM_OPENCV
+        T_C_from_S = invert_transform(T_S_from_C_cv)
         for o in by_frame[fid]:
             pc = T_C_from_S[:3, :3] @ np.array(o.world_rh) + T_C_from_S[:3, 3]
             uv = project_point(pc, INTR)

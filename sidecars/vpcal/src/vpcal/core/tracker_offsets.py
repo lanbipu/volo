@@ -22,7 +22,12 @@ from __future__ import annotations
 import numpy as np
 from numpy.typing import NDArray
 
-from vpcal.core.coordinates import m_rh_from_source, matrix_to_euler_ptr
+from vpcal.core.coordinates import (
+    camera_from_tracker_rh_opencv_to_source,
+    camera_from_tracker_source_to_rh_opencv,
+    m_rh_from_source,
+    matrix_to_euler_ptr,
+)
 from vpcal.core.transforms import make_transform
 
 Array = NDArray[np.float64]
@@ -82,7 +87,7 @@ def tracker_offsets_block(
         "cameras": [
             {
                 "id": camera_id,
-                "hand_eye": _offset_entry(_to_source_frame(T_C, M)),
+                "hand_eye": _offset_entry(camera_from_tracker_rh_opencv_to_source(T_C, M)),
                 "world_alignment": _offset_entry(_to_source_frame(T_S, M)),
             }
         ],
@@ -90,12 +95,18 @@ def tracker_offsets_block(
 
 
 def offsets_to_internal_matrix(
-    entry: dict, coordinate_system: str, custom_transform: list[list[float]] | None = None
+    entry: dict,
+    coordinate_system: str,
+    custom_transform: list[list[float]] | None = None,
+    *,
+    is_hand_eye: bool = False,
 ) -> Array:
     """Rebuild the internal-frame 4x4 from one offset entry (roundtrip check).
 
     Inverse of the export: parse the euler_ptr angles + translation in the
-    source frame, then convert back with ``T_rh = M · T_src · inv(M)``.
+    source frame, then convert back with ``T_rh = M · T_src · inv(M)`` (or
+    ``camera_from_tracker_source_to_rh_opencv`` when ``is_hand_eye=True`` so
+    the camera side returns to OpenCV camera axes).
     """
     from vpcal.core.coordinates import _euler_ptr_to_matrix
 
@@ -103,6 +114,8 @@ def offsets_to_internal_matrix(
     T_src = np.eye(4, dtype=np.float64)
     T_src[:3, :3] = _euler_ptr_to_matrix(entry["pan_deg"], entry["tilt_deg"], entry["roll_deg"])
     T_src[:3, 3] = [entry["x_mm"], entry["y_mm"], entry["z_mm"]]
+    if is_hand_eye:
+        return camera_from_tracker_source_to_rh_opencv(T_src, M)
     return M @ T_src @ np.linalg.inv(M)
 
 

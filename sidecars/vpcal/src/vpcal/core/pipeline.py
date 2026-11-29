@@ -860,9 +860,22 @@ def run_quick(
     t2s = (np.asarray(solver_result.tracker_to_stage_q), np.asarray(solver_result.tracker_to_stage_t))
     c2t = (np.asarray(solver_result.camera_from_tracker_q), np.asarray(solver_result.camera_from_tracker_t))
     reproj = reprojection_report(train_obs, eff_intr, t2s, c2t, per_marker=per_marker)
-    # Pixel semantics of the solver's inlier/outlier split (D5): an inlier is a
-    # per-observation reprojection error <= 3 x robust_loss_scale, in pixels.
-    reproj["inlier_threshold_px"] = 3.0 * session.solver.robust_loss_scale
+    # Pixel semantics of the solver's inlier/outlier split (D5): solver compares
+    # whitened per-observation residuals `(err_px / sigma_px) <= 3 * resolved_scale`.
+    raw_cfg_scale = session.solver.robust_loss_scale
+    resolved_scale = (
+        solver_result.resolved_robust_scale
+        if solver_result.resolved_robust_scale is not None
+        else (float(raw_cfg_scale) if raw_cfg_scale != "auto" else None)
+    )
+    if resolved_scale is not None:
+        med_sigma = (
+            float(np.median([o.sigma_px if o.sigma_px > 0 else 1.0 for o in train_obs]))
+            if train_obs
+            else 1.0
+        )
+        reproj["inlier_threshold_whitened"] = 3.0 * resolved_scale
+        reproj["inlier_threshold_px"] = 3.0 * resolved_scale * med_sigma
     # Independent reprojection on the held-out frames (A4).
     validation_rms = None
     if holdout_obs:

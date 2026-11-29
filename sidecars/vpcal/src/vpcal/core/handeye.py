@@ -93,6 +93,9 @@ def per_frame_camera_poses(
         T = np.eye(4)
         T[:3, :3] = R
         T[:3, 3] = tvec.ravel()
+        # PnP solves in the entrance-pupil frame (z_pupil = z_cam - ep); restore
+        # camera-origin coordinates to match projection.py and the solver chain.
+        T[2, 3] += intr.entrance_pupil_offset_mm
         poses[fid] = T
     return poses
 

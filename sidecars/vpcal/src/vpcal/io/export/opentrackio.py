@@ -21,9 +21,10 @@ import numpy as np
 from numpy.typing import NDArray
 
 from vpcal.core.coordinates import (
+    camera_pose_rh_opencv_to_opentrackio,
+    camera_pose_rh_opencv_to_ue,
     matrix_to_opentrackio_euler,
-    to_opentrackio_transform,
-    to_ue_transform,
+    matrix_to_ue_euler,
 )
 from vpcal.core.errors import ArgumentError, PreconditionError
 from vpcal.core.transforms import camera_in_stage_transform, make_transform
@@ -61,9 +62,10 @@ def _sample_id(frame_id: int) -> str:
 def _lens_block(lens: LensProfile) -> dict:
     """OpenTrackIO/OpenLensIO lens block from a vpcal LensProfile (QLE spec §7.1).
 
-    Brown-Conrady coefficients are normalised from vpcal pixel-space to the
-    resolution-independent mm-based OpenLensIO form ``l_i = k_i / F^(2i)``,
-    ``q_i = p_i / F²``.  The principal point becomes a mm projection offset
+    Brown-Conrady coefficients are normalised from vpcal dimensionless OpenCV
+    coordinates to the mm-based OpenLensIO/OpenTrackIO form ``l_i = k_i / F^(2i)``,
+    ``q_i = p_i / F`` (units mm^-1, matching UE ``ConvertBrownConradyOTRKToOpenCV``).
+    The principal point becomes a mm projection offset
     ``∆P = w·(cx/wshader − 0.5)`` (= principal_point_offset_mm; 0 when centred).
 
     The coefficients are the OpenCV forward model (undistorted → distorted),
@@ -80,7 +82,7 @@ def _lens_block(lens: LensProfile) -> dict:
             {
                 "model": "Brown-Conrady U-D",
                 "radial": [d.k1 / f2, d.k2 / f4, d.k3 / f6],
-                "tangential": [d.p1 / f2, d.p2 / f2],
+                "tangential": [d.p1 / F, d.p2 / F],
             }
         ],
         "projectionOffset": {
@@ -101,6 +103,8 @@ def _camera_to_world_sample(
     lens: LensProfile,
     session_estimate: bool,
     frame_note: str | None,
+    *,
+    frame: str = "spec",
 ) -> dict:
     # OpenTrackIO sampleTimestamp seconds/nanoseconds are both unsigned; a
     # delay shift on a take whose tracking clock starts near 0 can push the
@@ -116,7 +120,10 @@ def _camera_to_world_sample(
         )
     seconds, nanoseconds = divmod(total_ns, 1_000_000_000)
     t = T_S_from_C_out[:3, 3]
-    pan, tilt, roll = matrix_to_opentrackio_euler(T_S_from_C_out[:3, :3])
+    if frame == "ue":
+        pan, tilt, roll = matrix_to_ue_euler(T_S_from_C_out[:3, :3])
+    else:
+        pan, tilt, roll = matrix_to_opentrackio_euler(T_S_from_C_out[:3, :3])
     tracker: dict = {"status": "calibrated", "recording": False}
     # Discipline §7 #1: a session-coupled quick estimate is NEVER a master lens;
     # the schema forbids custom lens keys, so the flag lives in tracker.notes.
@@ -183,7 +190,7 @@ def export_opentrackio(
     """
     if frame not in ("spec", "ue"):
         raise ArgumentError(f"unsupported export frame: {frame!r} (expected 'spec' or 'ue')")
-    to_out = to_opentrackio_transform if frame == "spec" else to_ue_transform
+    to_out = camera_pose_rh_opencv_to_opentrackio if frame == "spec" else camera_pose_rh_opencv_to_ue
     notes = [n for n in (_UE_FRAME_NOTE if frame == "ue" else None,
                          _delay_note(applied_delay_ms) if applied_delay_ms is not None else None) if n]
     frame_note = "; ".join(notes) if notes else None
@@ -198,7 +205,7 @@ def export_opentrackio(
             T_sdk = make_transform(np.asarray(q), np.asarray(t))
             T_S_from_C = camera_in_stage_transform(T_S_from_O, T_sdk, T_C_from_B)
             sample = _camera_to_world_sample(
-                frame_id, ts + shift_s, to_out(T_S_from_C), lens, session_estimate, frame_note
+                frame_id, ts + shift_s, to_out(T_S_from_C), lens, session_estimate, frame_note, frame=frame
             )
             fh.write(json.dumps(sample, ensure_ascii=False) + "\n")
             n += 1
