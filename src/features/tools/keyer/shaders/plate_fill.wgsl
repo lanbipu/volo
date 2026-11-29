@@ -11,7 +11,11 @@
     return textureSampleLevel(loTex, samp, uv, 0.0);
   }
   let fine = textureSampleLevel(hiTex, samp, uv, 0.0);
-  if (fine.a > 0.05) { return vec4f(fine.rgb / fine.a, 1.0); }
   let coarse = textureSampleLevel(loTex, samp, uv, 0.0);
-  return vec4f(coarse.rgb, 1.0);
+  // Continuous Gortler Pull-Push blend: un-premultiply coarse (handles the 1x1
+  // coarsest pass where loTex == hiTex == platePyr[last] with a < 1) and blend
+  // smoothly by fine.a without a discontinuous binary threshold halo.
+  let coarseColor = coarse.rgb / max(coarse.a, 1e-4);
+  let w = clamp(fine.a, 0.0, 1.0);
+  return vec4f(fine.rgb + (1.0 - w) * coarseColor, 1.0);
 }

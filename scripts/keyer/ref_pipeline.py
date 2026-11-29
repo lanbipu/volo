@@ -159,7 +159,7 @@ class RefKeyer:
         premult = half * valid[..., None]
         weight = valid
         levels: list[tuple[np.ndarray, np.ndarray]] = [(premult, weight)]
-        while min(levels[-1][0].shape[:2]) > 12 and len(levels) < 7:
+        while max(levels[-1][0].shape[:2]) > 1:
             ph, pw = levels[-1][0].shape[:2]
             levels.append((
                 cv2.resize(levels[-1][0], (max(1, pw // 2), max(1, ph // 2)), interpolation=cv2.INTER_AREA),
@@ -170,17 +170,24 @@ class RefKeyer:
         coverage = float(np.mean(coarse_w))
         for fine_pre, fine_w in reversed(levels[:-1]):
             up = cv2.resize(fill, (fine_pre.shape[1], fine_pre.shape[0]), interpolation=cv2.INTER_LINEAR)
-            fine = fine_pre / np.maximum(fine_w[..., None], 1e-4)
-            fill = np.where((fine_w > 0.05)[..., None], fine, up)
-        full = cv2.resize(fill, (w, h), interpolation=cv2.INTER_LINEAR)
+            w_f = np.clip(fine_w, 0.0, 1.0)[..., None]
+            fill = fine_pre + (1.0 - w_f) * up
+        # 半分辨率执行 EMA（与 GPU plate_ema.wgsl 同分辨率 + 同 valid 掩码），最后一次双线性上采样到全分辨率。
         if self.dynamic_plate is None:
-            self.dynamic_plate = full
-        elif coverage >= 0.08:
-            # 逐像素速率（对齐 plate_ema.wgsl）：distance/L2 归一 mean(abs)，运动像素立即跟随、稳定像素走 EMA。
-            relative_change = np.linalg.norm(full - self.dynamic_plate, axis=2) / (np.mean(np.abs(full), axis=2) + 0.05)
-            rate = np.where(relative_change > 0.01, 1.0, np.clip(0.08 + relative_change * 4.0, 0.08, 0.25))[..., None]
-            self.dynamic_plate = self.dynamic_plate * (1 - rate) + full * rate
-        return self.dynamic_plate
+            if coverage >= 0.08:
+                self.dynamic_plate = fill
+            half_out = fill
+        else:
+            if coverage >= 0.08:
+                relative_change = np.linalg.norm(fill - self.dynamic_plate, axis=2) / (np.mean(np.abs(fill), axis=2) + 0.05)
+                base_rate = np.clip(0.08 + relative_change * 4.0, 0.08, 0.25)
+                t = np.clip((relative_change - 0.01) / 0.07, 0.0, 1.0)
+                smooth = t * t * (3.0 - 2.0 * t)
+                moving_rate = base_rate * (1.0 - smooth) + 1.0 * smooth
+                rate = np.where(valid >= 0.5, moving_rate, 0.0)[..., None]
+                self.dynamic_plate = self.dynamic_plate * (1 - rate) + fill * rate
+            half_out = self.dynamic_plate
+        return cv2.resize(half_out, (w, h), interpolation=cv2.INTER_LINEAR)
 
     def key(self, src: np.ndarray, plate: np.ndarray | None) -> tuple[np.ndarray, np.ndarray]:
         d_src = cdiff(src, self.p.balance)
@@ -238,18 +245,21 @@ class RefKeyer:
             hard = np.clip((raw - max(self.p.black_clip * 2, 0.03)) / max(0.72 - self.p.black_clip * 2, 1e-4), 0, 1)
             core = min3(hard) * (1 - motion)
             matte = np.maximum(matte, core)
+            local_min = min3(soft)
+            erode_target = np.maximum(local_min, core)
+            local_max = np.maximum(max3(soft), matte)
             if self.p.shrink > 0:
-                matte = matte * (1 - self.p.shrink / 3) + min3(matte) * (self.p.shrink / 3)
+                s = float(np.clip(self.p.shrink, 0.0, 3.0)) / 3.0
+                matte = matte * (1.0 - s) + erode_target * s
             elif self.p.shrink < 0:
-                matte = matte * (1 + self.p.shrink / 3) + max3(matte) * (-self.p.shrink / 3)
+                s = float(np.clip(-self.p.shrink, 0.0, 3.0)) / 3.0
+                matte = matte * (1.0 - s) + local_max * s
             feather = np.clip(self.p.feather + 0.75 * motion, 0, 1.5)
             # 羽化源对齐 WGSL：融合方向为 soft 邻域的 1-2-1 tent（非融合后 matte 的高斯）。
             matte = matte * (1 - feather * 0.5) + tent3(soft) * (feather * 0.5)
         if self.matte_history is not None:
             if self.mode == "v2":
-                # TAA 钳制边界取裁剪前 soft 的 3×3 min/max（对齐 WGSL matteRaw.r 邻域）。
-                local_min = min3(soft)
-                local_max = max3(soft)
+                # TAA 钳制边界包含融合后的 core，避免稳态下 TAA 反向拉低不透明核。
                 history = np.clip(self.matte_history, local_min, local_max)
                 history_weight = self.p.matte_stab * 0.65 * (1 - motion)
             else:
@@ -293,26 +303,36 @@ class RefKeyer:
         return matte, foreground, raw, plate if plate is not None else np.broadcast_to(np.asarray(self.p.key_color), src.shape)
 
 
+EPS_BG = 1.5 / 255.0
+EPS_FG = 253.5 / 255.0
+
+
 def mad(a: np.ndarray, b: np.ndarray) -> float:
     return float(np.mean(np.abs(a - b)))
 
 
 def grad_error(a: np.ndarray, b: np.ndarray) -> float:
-    ax = np.roll(a, -1, 1) - np.roll(a, 1, 1)
-    ay = np.roll(a, -1, 0) - np.roll(a, 1, 0)
-    bx = np.roll(b, -1, 1) - np.roll(b, 1, 1)
-    by = np.roll(b, -1, 0) - np.roll(b, 1, 0)
+    if a.shape[0] <= 2 or a.shape[1] <= 2:
+        return 0.0
+    # Interior [1:-1, 1:-1] matches metrics.ts::gradErr (no wrap-around from np.roll).
+    ax = a[1:-1, 2:] - a[1:-1, :-2]
+    ay = a[2:, 1:-1] - a[:-2, 1:-1]
+    bx = b[1:-1, 2:] - b[1:-1, :-2]
+    by = b[2:, 1:-1] - b[:-2, 1:-1]
     return float(np.mean(np.hypot(ax - bx, ay - by)))
 
 
 def edge_sad(a: np.ndarray, gt: np.ndarray) -> float:
-    edge = ((gt > 1 / 255) & (gt < 254 / 255)) | ((max3(gt) - min3(gt)) > 1 / 255)
-    return float(np.mean(np.abs(a[edge] - gt[edge]))) if np.any(edge) else 0.0
+    edge_full = ((gt > EPS_BG) & (gt < EPS_FG)) | ((max3(gt) - min3(gt)) > EPS_BG)
+    edge = edge_full[1:-1, 1:-1]
+    ai = a[1:-1, 1:-1]
+    gi = gt[1:-1, 1:-1]
+    return float(np.mean(np.abs(ai[edge] - gi[edge]))) if np.any(edge) else 0.0
 
 
 def metrics(alpha: np.ndarray, gt: np.ndarray, fg: np.ndarray, gt_fg: np.ndarray) -> dict[str, float]:
-    bg = gt <= 1 / 255
-    core = gt >= 254 / 255
+    bg = gt <= EPS_BG
+    core = gt >= EPS_FG
     return {
         "mad": mad(alpha, gt),
         "grad": grad_error(alpha, gt),

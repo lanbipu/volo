@@ -1,6 +1,6 @@
 # Chroma Keyer v2 算法规格（UE/HLSL 移植真相源）
 
-> 实现：`src/volo/keyer/`（WGSL + strict TypeScript）。本档与代码同步维护。
+> 实现：`src/features/tools/keyer/`（WGSL + strict TypeScript）。本档与代码同步维护。
 > 定位：Clean-Plate-First 实时 keyer；重点验收发丝、半透明、快速运动和 image-based 动态 plate。
 
 ## ① 管线图（v2 实况）
@@ -49,7 +49,7 @@
 
 Defaults come from the aligned v2 linear-light 12-case NumPy scan (`blackClip 0.03`, `whiteClip 0.95`). Both conditional candidates were **re-evaluated after fixing the refine core-color estimate** (the old `soft>0.92` mask collapsed to empty on `case08` → the refine branch was a silent no-op; now the estimate is a `min3(hardClip(raw))`-weighted spatial mean with an empty-weight no-op fallback) and rejected on real data:
 
-- **refine (two-pass re-solve):** now genuinely fixes opaque-core cases (`case08_blonde` mad 0.0075→0.0021, coreLeak 0.055→0.00002; `case12_greenish` mad 0.045→0.015; `case07_motion` edge 0.138→0.106) — but **catastrophically breaks genuinely transparent foregrounds** (`case03_bottle` mad/edge ~8×, `case09_glass` ~5×), because re-solving alpha from an estimated opaque foreground color destroys real partial-alpha gradients. Fails per-case non-regression.
+- **refine (two-pass re-solve):** now genuinely fixes opaque-core cases (`case08_blonde` mad 0.0050→0.0021, coreLeak 0.0044→0.000023; `case12_greenish` mad 0.0373→0.0147, coreLeak 0.253→0.097) — but **catastrophically breaks genuinely transparent foregrounds** (`case03_bottle`, `case09_glass` ~5–8× worse mad/edge), because re-solving alpha from an estimated opaque foreground color destroys real partial-alpha gradients. Fails per-case non-regression.
 - **guard (same-color residual):** at every scanned threshold (`0.035/0.10`, `0.05/0.15`, `0.07/0.2`) it fixes only `case12_greenish` while regressing 10–11 of the other cases 2–20× (edge/flicker especially). The same-color guard cannot separate `case12`'s greenish subject from legitimate green content without per-case tuning.
 
 Both stay disabled (`conditionalStrength=0`); `_p1` remains a reserved slot for a future per-region (not global) gate.
@@ -97,11 +97,12 @@ soft = clamp((raw-blackClip)/(whiteClip-blackClip), 0, 1)^softness
 ### P4 soft/core + TAA-clamped matte
 
 - soft base is the untouched P3 `soft`; median enters only through `despot` (`_p0`, default 0).
-- taps are fixed at 1px and independent from feather.
+- taps are fixed at 1px and independent from feather; the 3x3 neighborhood of `matteRaw` (`r=soft`, `g=raw`) is fetched once (9 taps) and shared across erode/dilate, core, feather, and TAA clamp.
 - core is an eroded hard clip of `raw`, attenuated by `(1-motion)` so it cannot fill fast-motion soft coverage.
 - `final=max(soft,core)`; core fills opaque interiors but cannot replace trustworthy soft edges.
+- `shrink < 0` dilates using `max(mx, a)` (never shrinking core-filled interiors); `shrink > 0` erodes soft fringes via `max(mn, core)` so positive shrink never punches holes inside solid core-filled interiors.
 - feather is a fixed 3x3 Gaussian mix, `clamp(feather + 0.75*motion,0,1.5)`.
-- history is clamped to the current 3x3 min/max before EMA; disoccluded/moving structure therefore cannot leave an unconstrained trail.
+- history is clamped to `[mn, max(mx, a)]` before EMA; disoccluded/moving structure cannot leave an unconstrained trail, and static frames are strictly idempotent (core-filled pixels are not pulled down by pre-core `soft` maxima).
 
 ### P6 plate un-mix despill
 
@@ -114,12 +115,17 @@ fgPre *= step(epsilon,a)
 
 Residual green above the R/B limit is then suppressed in premultiplied space and neutral luma is restored. The alpha-zero gate is mandatory: without it, plate mismatch leaks colored residue into transparent background.
 
+### P7 composite (display encoding)
+
+- Scene-linear color outputs (`viewMode` 0 result / 2 source / 3 wipe / 4 plate) apply the exact piecewise IEC 61966-2-1 Linear → sRGB OETF before writing to the `bgra8unorm` canvas; the backdrop checkerboard is authored in scene-linear (`0.0395 / 0.0844`) so OETF encodes it to dark sRGB (`~0.22 / 0.32`).
+- Diagnostic matte views (`viewMode` 1 matte / 5 raw matte) remain linear so alpha values read proportionally to coverage.
+
 ### P0 dynamic plate
 
-1. half-resolution green-dominant mask, premultiplied by validity;
-2. downsample to 1x1 coverage, then pull-push fill back to half resolution;
-3. ping-pong EMA: coverage `<0.08` freezes; otherwise a **per-pixel** rate — pixels with `relativeChange>0.01` track immediately (rate 1.0), stable pixels rise with local change as `clamp(0.08+relativeChange*4, 0.08, 0.25)` (ref and WGSL share this exact formula);
-4. bilinear upsample to `plateFull`, consumed by P3/P6/P7 in the same command encoder.
+1. half-resolution green-dominant mask, premultiplied by validity (`platePyr[0]`);
+2. downsample to 1x1 coverage, then continuous Gortler pull-push fill back to half resolution (`coarseColor = coarse.rgb / max(coarse.a, 1e-4)`, blended as `fine.rgb + (1 - w) * coarseColor` with `w = clamp(fine.a, 0, 1)` to eliminate binary seam steps at 0.05);
+3. ping-pong EMA at half resolution: coverage `<0.08` freezes (and keeps `initialized = 0` on frame 0 so a black uninitialized texture can never be latched as valid); only background-valid pixels (`platePyr[0].a >= 0.5`) update history (or initialize on the first valid frame when `history.a < 0.5`) so foreground pull-push bleed cannot contaminate the plate; update rate is a smooth **per-pixel** ramp combining `baseRate = clamp(0.08 + relativeChange*4, 0.08, 0.25)` with `smoothstep(0.01, 0.08, relativeChange)` toward `1.0` (ref and WGSL share this exact formula);
+4. bilinear upsample to `plateFull`, consumed by P3/P6/P7 in the same command encoder. Calling `estimatePlate()` or `clearPlate()` zeroes both `plateHistory` ping-pong textures so re-entering dynamic mode starts cleanly from an uninitialized state.
 
 ## ④ WGSL → HLSL / UE notes
 
@@ -145,7 +151,7 @@ Metrics are MAD, gradient error, Edge-band SAD, premult scene-linear `fgErr`, Ba
 
 ## ⑥ Known boundaries / backlog
 
-- `baseline.json` now holds the ref-calibrated **GPU** bench (M3 Max WKWebView WebGPU): MAD and grad match the NumPy ref within `check_report` tolerance on all 12 cases (worst |Δ| MAD 0.0005, grad 0.0018), and coreLeak/fgErr/bgResidue/flicker are near-identical — confirming the WGSL matches the reference. `edge` reads ~16× lower on GPU: a record-only metric-band artifact (bilinear-sampled GPU edges sit closer to the antialiased GT), not a matte divergence, so it is not a calibration gate.
+- `baseline.json` holds the previous M3 Max WKWebView WebGPU bench captured before the P0/P4/P7 shader & `metrics.ts` Float32 boundary fixes (`EPS_BG = 1.5/255`, `EPS_FG = 253.5/255`). Earlier `Float32(1/255) > Float64(1/255)` (and `Float32(254/255) < Float64(254/255)`) misclassified quantized `1/255` and `254/255` edge-adjacent pixels into the JS `edge` band, and stale pre-core TAA clamping hid `hardClip` over-boost on translucent objects (restoring static TAA idempotence reveals `case03_bottle.edge` `0.0498 → 0.0721` while cutting overall `AGG.mad` by 10% and `AGG.coreLeak` by 28.5% without re-tuning `hardClip`). `report-v2-ref.json` has been updated from the fixed `ref_pipeline.py`; `baseline.json` should be re-captured in the native App on M3 Max to reflect the fixed `metrics.ts` and post-core TAA clamp.
 - Dynamic plate is image-based. Long-lived occlusion is inferred/frozen, not ground truth; tracked 3D Cyclorama projection remains phase two.
 - `case12_greenish` remains a documented weakness: the same-color guard was re-scanned across three thresholds and rejected each time (fixes only `case12`, regresses 10–11 other cases). A global guard cannot solve it; a per-region gate is the open path.
 - Transparent foregrounds (`case03_bottle`, `case09_glass`) are a documented refine boundary: the two-pass re-solve that fixes opaque-core cases destroys their partial-alpha gradients, so refine is not globally safe and stays disabled.

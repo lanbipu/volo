@@ -427,10 +427,11 @@ export class KeyerEngine {
           { binding: 1, resource: this.plateFill[0].createView() },
           { binding: 2, resource: this.plateHistory[1 - parity].createView() },
           { binding: 3, resource: this.platePyr[last].createView() },
+          { binding: 4, resource: this.platePyr[0].createView() },
         ],
       }),
     }));
-    const upMode = this.plateUpMode;
+    const downMode = this.plateDownMode;
     this.plateFullPasses = [0, 1].map((parity) => ({
       pipeline: fillPipeline,
       target: this.plateFull,
@@ -440,7 +441,7 @@ export class KeyerEngine {
           { binding: 0, resource: this.samp },
           { binding: 1, resource: this.plateHistory[parity].createView() },
           { binding: 2, resource: this.plateHistory[parity].createView() },
-          { binding: 3, resource: { buffer: upMode } },
+          { binding: 3, resource: { buffer: downMode } },
         ],
       }),
     }));
@@ -485,9 +486,22 @@ export class KeyerEngine {
     this.renderOnce();
   }
 
+  private clearPlateHistory(): void {
+    const enc = this.d.createCommandEncoder();
+    for (const tex of this.plateHistory) {
+      if (!tex) continue;
+      enc.beginRenderPass({
+        colorAttachments: [{ view: tex.createView(), loadOp: "clear", storeOp: "store", clearValue: { r: 0, g: 0, b: 0, a: 0 } }],
+      }).end();
+    }
+    this.d.queue.submit([enc.finish()]);
+    this.plateParity = 0;
+  }
+
   clearPlate(): void {
     this.loadedPlate?.destroy();
     this.loadedPlate = null;
+    this.clearPlateHistory();
     this.setPlateMode(0);
     this.rebindPlate();
     this.renderOnce();
@@ -502,6 +516,7 @@ export class KeyerEngine {
     if (!this.srcTex || !this.plateFull) return;
     this.loadedPlate?.destroy();
     this.loadedPlate = null;
+    this.clearPlateHistory();
     this.setPlateMode(dynamic ? 2 : 1);
     this.plateUpdatePending = true;
     this.rebindPlate();

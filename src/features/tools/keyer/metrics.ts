@@ -1,5 +1,11 @@
 /* Keyer v2 objective metrics. Inputs use row-major Float32Array values in 0..1. */
 
+// Half-step 8-bit quantization tolerance so Float32(1/255) (which is strictly
+// greater than Float64(1/255) due to IEEE-754 rounding) is never misclassified
+// as fractional foreground/edge.
+const EPS_BG = 1.5 / 255;
+const EPS_FG = 253.5 / 255;
+
 function assertSameLength(a: Float32Array, b: Float32Array, label: string): void {
   if (a.length !== b.length) throw new Error(`${label}: size mismatch ${a.length} != ${b.length}`);
 }
@@ -46,7 +52,7 @@ export function edgeBandSad(a: Float32Array, gt: Float32Array, w: number, h: num
           hi = Math.max(hi, v);
         }
       }
-      if ((gt[i] > 1 / 255 && gt[i] < 254 / 255) || hi - lo > 1 / 255) {
+      if ((gt[i] > EPS_BG && gt[i] < EPS_FG) || hi - lo > EPS_BG) {
         sum += Math.abs(a[i] - gt[i]);
         count++;
       }
@@ -61,7 +67,7 @@ export function backgroundResidue(a: Float32Array, gt: Float32Array): number {
   let sum = 0;
   let count = 0;
   for (let i = 0; i < a.length; i++) {
-    if (gt[i] <= 1 / 255) {
+    if (gt[i] <= EPS_BG) {
       sum += Math.max(0, a[i]);
       count++;
     }
@@ -75,7 +81,7 @@ export function coreLeakage(a: Float32Array, gt: Float32Array): number {
   let sum = 0;
   let count = 0;
   for (let i = 0; i < a.length; i++) {
-    if (gt[i] >= 254 / 255) {
+    if (gt[i] >= EPS_FG) {
       sum += Math.max(0, 1 - a[i]);
       count++;
     }
