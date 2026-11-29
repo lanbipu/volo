@@ -74,17 +74,18 @@ def test_marker_local_mm_is_y_up_center_origin():
 
 
 def test_marker_local_mm_matches_charuco_convention():
-    """marker_local_mm must apply the SAME pixel->mm transform as
-    screen_mapping.charuco_corner_local_mm: x=(px-W/2)*pitch, y=(H/2-py)*pitch.
-    (Integer ideal centres + EVEN marker_px -> blit centre == ideal centre, so
-    this pins the mm transform in isolation from the FIX-6 quantisation.)"""
+    """marker_local_mm applies the pixel-centre transform:
+    x=((cx+0.5)-W/2)*pitch, y=(H/2-(cy+0.5))*pitch, matching vpcal's
+    uv_to_pattern_pixel pixel-centre convention and +y-up chirality.
+    (Half-integer ideal centres + EVEN marker_px -> blit centre == ideal centre,
+    pinning the mm transform in isolation from integer blit quantisation.)"""
     res = (630, 630)
     pitch = (600.0 / 630, 600.0 / 630)
     mx, my = 5, 5
     for lid in range(mx * my):
         cx, cy = marker_center_px(lid, markers_x=mx, markers_y=my, resolution_px=res)
         expected = np.array(
-            [(cx - res[0] / 2) * pitch[0], (res[1] / 2 - cy) * pitch[1], 0.0]
+            [((cx + 0.5) - res[0] / 2) * pitch[0], (res[1] / 2 - (cy + 0.5)) * pitch[1], 0.0]
         )
         got = marker_local_mm(lid, markers_x=mx, markers_y=my, marker_px=100, resolution_px=res, pixel_pitch_mm=pitch)
         assert np.allclose(got, expected)
@@ -126,8 +127,8 @@ def test_render_detect_centers_match_marker_local_mm():
     for marker_id, u, v, _sigma in dets:
         mm = marker_local_mm(int(marker_id.local_id), markers_x=mx, markers_y=my,
                              marker_px=mpx, resolution_px=res, pixel_pitch_mm=pitch)
-        # mm -> canvas pixel (invert the local-mm transform)
-        u_pred = mm[0] / pitch[0] + res[0] / 2.0
-        v_pred = res[1] / 2.0 - mm[1] / pitch[1]
+        # mm -> canvas pixel-index (invert the pixel-centre local-mm transform)
+        u_pred = mm[0] / pitch[0] + res[0] / 2.0 - 0.5
+        v_pred = res[1] / 2.0 - mm[1] / pitch[1] - 0.5
         worst = max(worst, abs(float(u) - u_pred), abs(float(v) - v_pred))
     assert worst < 0.05, f"systematic render->nominal bias {worst:.3f}px (pre-fix ~0.5-0.83px)"

@@ -62,6 +62,13 @@ pub fn align(
     }
 
     let n = correspondences.len() as f64;
+    if !correspondences.iter().all(|c| {
+        c.source.iter().all(|v| v.is_finite()) && c.target.iter().all(|v| v.is_finite())
+    }) {
+        return Err(CoreError::InvalidInput(
+            "fuse alignment: anchor coordinates contain non-finite values".into(),
+        ));
+    }
     let src_mean: Vector3<f64> =
         correspondences.iter().map(|c| c.source).sum::<Vector3<f64>>() / n;
     let dst_mean: Vector3<f64> =
@@ -69,14 +76,17 @@ pub fn align(
 
     // Sigma = (1/n) * sum (target_i - target_mean) * (source_i - source_mean)^T
     let mut cov = Matrix3::zeros();
+    let mut src_cov = Matrix3::zeros();
     let mut src_var = 0.0;
     for c in correspondences {
         let sc = c.source - src_mean;
         let dc = c.target - dst_mean;
         cov += dc * sc.transpose();
+        src_cov += sc * sc.transpose();
         src_var += sc.norm_squared();
     }
     cov /= n;
+    src_cov /= n;
     src_var /= n;
 
     if !src_var.is_finite() || src_var < 1e-12 {
@@ -85,7 +95,34 @@ pub fn align(
         ));
     }
 
+    // Collinearity (rank < 2) guard: coplanar flat-wall anchors have rank 2
+    // (two non-zero principal spreads, third = 0) which uniquely determines SO(3),
+    // whereas collinear anchors (e.g. only one bottom row measured) leave roll
+    // around the anchor line completely unconstrained.
+    let mut src_eigs: [f64; 3] = src_cov.symmetric_eigenvalues().into();
+    src_eigs.sort_by(|a, b| b.total_cmp(a));
+    if !src_eigs.iter().all(|v| v.is_finite())
+        || src_eigs[0] <= 1e-12
+        || (src_eigs[1].max(0.0) / src_eigs[0]).sqrt() < 1e-4
+    {
+        return Err(CoreError::InvalidInput(
+            "fuse alignment: source anchors are collinear (rank < 2) — rotation around the anchor line is unconstrained".into(),
+        ));
+    }
+
     let svd = cov.svd(true, true);
+    let mut cross_sv: [f64; 3] = svd.singular_values.into();
+    cross_sv.sort_by(|a, b| b.total_cmp(a));
+    // Both `src_cov` and `cov` are quadratic in coordinate length (mm²), so take
+    // `.sqrt()` to compare linear spread ratios (matching the 10,000:1 check above).
+    if !cross_sv.iter().all(|v| v.is_finite())
+        || cross_sv[0] <= 1e-12
+        || (cross_sv[1].max(0.0) / cross_sv[0]).sqrt() < 1e-4
+    {
+        return Err(CoreError::InvalidInput(
+            "fuse alignment: anchor correspondences are collinear or rank-deficient (rank < 2) — cannot determine 3D rotation".into(),
+        ));
+    }
     let u = svd
         .u
         .ok_or_else(|| CoreError::InvalidInput("fuse alignment: SVD(U) did not converge".into()))?;
@@ -315,5 +352,49 @@ mod tests {
             let estimated = apply(&a, c.source);
             assert!((estimated - c.target).norm() < 1e-6);
         }
+    }
+
+    #[test]
+    fn errors_on_collinear_anchors() {
+        // 4 points along a single line (e.g. only bottom row measured) leave roll unconstrained.
+        let corr: Vec<AnchorCorrespondence> = (0..4)
+            .map(|i| {
+                let p = Vector3::new(i as f64 * 500.0, 0.0, 0.0);
+                AnchorCorrespondence {
+                    name: format!("V{:03}_R001", i + 1),
+                    source: p,
+                    target: p + Vector3::new(10.0, 20.0, 30.0),
+                }
+            })
+            .collect();
+        let err = align(&corr, false).unwrap_err();
+        assert!(matches!(err, CoreError::InvalidInput(_)), "got: {err:?}");
+        assert!(format!("{err}").contains("collinear"), "got: {err}");
+    }
+
+    #[test]
+    fn accepts_coplanar_flat_wall_anchors() {
+        // Coplanar points (z=0 flat wall) have rank 2 — rotation is uniquely determined in SO(3).
+        let true_r = Rotation3::from_axis_angle(&Vector3::y_axis(), 15f64.to_radians());
+        let true_t = Vector3::new(100.0, -50.0, 25.0);
+        let pts = vec![
+            Vector3::new(0.0, 0.0, 0.0),
+            Vector3::new(1000.0, 0.0, 0.0),
+            Vector3::new(1000.0, 500.0, 0.0),
+            Vector3::new(0.0, 500.0, 0.0),
+        ];
+        let corr: Vec<AnchorCorrespondence> = pts
+            .iter()
+            .enumerate()
+            .map(|(i, p)| AnchorCorrespondence {
+                name: format!("p{i}"),
+                source: *p,
+                target: true_r * p + true_t,
+            })
+            .collect();
+        let a = align(&corr, false).unwrap();
+        assert!((a.rotation - true_r.matrix()).norm() < 1e-6);
+        assert!((a.translation - true_t).norm() < 1e-6);
+        assert!(a.anchor_rms_mm < 1e-6);
     }
 }

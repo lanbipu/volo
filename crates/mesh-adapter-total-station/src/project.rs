@@ -49,10 +49,13 @@ impl ScreenConfig {
                         "screen {screen_id}: curved radius_mm must be finite > 0; got {radius_mm}"
                     )));
                 }
-                if *radius_mm * 2.0 < total_width_mm {
+                let max_arc_mm = 2.0 * std::f64::consts::PI * *radius_mm;
+                if total_width_mm > max_arc_mm {
+                    let span_deg = (total_width_mm / *radius_mm).to_degrees();
                     return Err(AdapterError::InvalidInput(format!(
-                        "screen {screen_id}: curved radius_mm={radius_mm} too small for screen width {total_width_mm}mm \
-                         (radius must be at least half the chord)"
+                        "screen {screen_id}: curved radius_mm={radius_mm} too small for screen arc length \
+                         {total_width_mm}mm (arc span {span_deg:.1}° exceeds 360°; circumference is \
+                         {max_arc_mm:.1}mm)"
                     )));
                 }
             }

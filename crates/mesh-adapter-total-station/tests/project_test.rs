@@ -105,6 +105,7 @@ coordinate_system:
 
 #[test]
 fn validate_rejects_curved_radius_too_small() {
+    // 10 * 500 = 5000mm arc exceeds full 360° circumference of R=700mm (~4398mm).
     let cfg = parse(
         r#"
 project: { name: bad }
@@ -112,7 +113,7 @@ screens:
   MAIN:
     cabinet_count: [10, 2]
     cabinet_size_mm: [500, 500]
-    shape_prior: { type: curved, radius_mm: 1000 }
+    shape_prior: { type: curved, radius_mm: 700 }
 coordinate_system:
   origin_grid_name: MAIN_V001_R001
   x_axis_grid_name: MAIN_V011_R001
@@ -121,6 +122,29 @@ coordinate_system:
     );
     let err = cfg.validate().unwrap_err();
     assert!(format!("{err}").contains("radius_mm"));
+}
+
+#[test]
+fn validate_accepts_curved_arc_over_115_and_180_degrees() {
+    // 180° half-cylinder (L=5000mm, R=1600mm -> ~179°) and 240° volume (R=1200mm -> ~239°)
+    // are standard VP volumes and must NOT be rejected by the old chord-vs-arc bug (>114.6°).
+    for radius_mm in [1600, 1200] {
+        let cfg = parse(&format!(
+            r#"
+project: {{ name: ok }}
+screens:
+  MAIN:
+    cabinet_count: [10, 2]
+    cabinet_size_mm: [500, 500]
+    shape_prior: {{ type: curved, radius_mm: {radius_mm} }}
+coordinate_system:
+  origin_grid_name: MAIN_V001_R001
+  x_axis_grid_name: MAIN_V011_R001
+  xy_plane_grid_name: MAIN_V001_R003
+"#
+        ));
+        assert!(cfg.validate().is_ok(), "radius_mm={radius_mm} should be accepted");
+    }
 }
 
 #[test]

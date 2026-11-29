@@ -354,8 +354,8 @@ class CorrespondencePoint(BaseModel):
     # Per-dot localization quality (corr schema v2; all optional so v1 files
     # still validate). sigma_px = centroid temporal jitter across the anchor
     # plateau (video captures only; None when a single anchor frame exists).
-    sigma_px: float | None = None
-    confidence: float = Field(default=1.0, gt=0.0, le=1.0)
+    sigma_px: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)
+    confidence: float = Field(default=1.0, gt=0.0, le=1.0, allow_inf_nan=False)
     plateau_margin: float | None = None   # worst per-bit decision margin, 0..1
     saturation: float | None = None       # clipped-pixel fraction at the dot
     neighbor_overlap: float | None = None  # (r_i+r_nn)/nn_dist; >1 = touching

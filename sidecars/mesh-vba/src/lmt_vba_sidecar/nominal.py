@@ -46,7 +46,9 @@ from lmt_vba_sidecar.ipc import (
 )
 
 
-CURVED_RADIUS_MIN_RATIO = 0.6  # radius must be ≥ this × screen-half-width
+# Geometric wrap-around limit: arc length total_w = 2 * half_w <= 2 * pi * R,
+# i.e. R >= half_w / pi (arc span <= 360°), matching Rust project.rs validation.
+CURVED_RADIUS_MIN_RATIO = 1.0 / math.pi
 
 
 def _validate_curved_radius(radius_mm: float, screen_half_width_mm: float) -> None:
@@ -54,13 +56,11 @@ def _validate_curved_radius(radius_mm: float, screen_half_width_mm: float) -> No
         raise ValueError(f"curved.radius_mm must be finite, got {radius_mm}")
     if radius_mm <= 0:
         raise ValueError(f"curved.radius_mm must be positive, got {radius_mm}")
-    # Half-cylinder geometry needs radius > screen half-width or the arc
-    # angle exceeds 90° and chord_x / radius starts to alias.
     min_radius = CURVED_RADIUS_MIN_RATIO * screen_half_width_mm
     if radius_mm < min_radius:
         raise ValueError(
             f"curved.radius_mm={radius_mm} is too small for screen "
-            f"half-width {screen_half_width_mm} (need ≥ {min_radius:.1f})"
+            f"half-width {screen_half_width_mm} (need ≥ {min_radius:.1f}, max arc 360°)"
         )
 
 

@@ -474,3 +474,21 @@ def test_no_nominal_misfit_on_clean_reconstruction(tmp_path, capsys):
     # (~0.18mm), so it must NOT spuriously emit nominal_misfit.
     _reconstruct_two_cabinet_at_scale(tmp_path, scale=1.0)
     assert "nominal_misfit" not in _warn_codes(capsys)
+
+
+def test_effective_sigma_px_propagates_jitter_and_confidence():
+    import math
+    from lmt_vba_sidecar.ipc import CorrespondencePoint
+    from lmt_vba_sidecar.sl_reconstruct import _effective_sigma_px
+
+    # Default single-frame capture (sigma_px=None, confidence=1.0) -> neutral 1.0 px.
+    pt_default = CorrespondencePoint(id=0, u=10.0, v=10.0, x=100.0, y=100.0)
+    assert abs(_effective_sigma_px(pt_default) - 1.0) < 1e-9
+
+    # Low jitter -> combined in quadrature with 0.3 px spatial-localization floor.
+    pt_tight = CorrespondencePoint(id=1, u=10.0, v=10.0, x=100.0, y=100.0, sigma_px=0.01, confidence=1.0)
+    assert abs(_effective_sigma_px(pt_tight) - math.hypot(0.01, 0.3)) < 1e-9
+
+    # Measured jitter + low confidence -> inflated sigma (down-weighted in BA).
+    pt_noisy = CorrespondencePoint(id=2, u=10.0, v=10.0, x=100.0, y=100.0, sigma_px=0.4, confidence=0.25)
+    assert abs(_effective_sigma_px(pt_noisy) - math.hypot(0.4, 0.3) / 0.5) < 1e-9

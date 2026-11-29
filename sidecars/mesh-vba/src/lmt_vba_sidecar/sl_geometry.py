@@ -15,10 +15,16 @@ import numpy as np
 
 def sl_local_mm(rect: tuple[int, int, int, int], u: float, v: float,
                 pitch_x: float, pitch_y: float) -> np.ndarray:
-    """Screen pixel (u,v) -> cabinet-local [x,y,0] mm; center origin, +x right, +y up."""
+    """Screen pixel index (u,v) -> cabinet-local [x,y,0] mm; center origin, +x right, +y up.
+
+    Pixel-centre convention (aligned with vpcal::uv_to_pattern_pixel and
+    vpqsp_layout.marker_local_mm): LED pixel index ``i`` has its physical centre at
+    ``(i + 0.5) · pitch`` from the cabinet's top-left corner, so the cabinet centre
+    sits at pixel-index ``(w/2 - 0.5, h/2 - 0.5)``.
+    """
     x, y, w, h = rect
-    local_x_px = (u - x) - w / 2.0          # +x right
-    local_y_px = h / 2.0 - (v - y)          # +y UP (smaller v = higher = +y)
+    local_x_px = ((u - x) + 0.5) - w / 2.0          # +x right
+    local_y_px = h / 2.0 - ((v - y) + 0.5)          # +y UP (smaller v = higher = +y)
     return np.array([local_x_px * pitch_x, local_y_px * pitch_y, 0.0], dtype=float)
 
 

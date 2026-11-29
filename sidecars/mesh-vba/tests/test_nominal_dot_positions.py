@@ -28,8 +28,8 @@ def test_flat_dot_is_center_plus_local_offset():
     # One flat cabinet (0,0), 500x500mm, 540x540px -> pitch ~0.9259 mm/px.
     cab = CabinetArray(cols=1, rows=1, cabinet_size_mm=[500.0, 500.0])
     rect = CabinetRect(col=0, row=0, input_rect_px=[0, 0, 540, 540], pixel_pitch_mm=[500.0/540, 500.0/540])
-    # A dot at the cabinet pixel center (u,v)=(270,270) -> local (0,0,0).
-    dot = StructuredLightDot(id=0, u=270.0, v=270.0, cabinet=[0, 0])
+    # A dot at the cabinet physical pixel-centre (u,v)=(269.5,269.5) -> local (0,0,0).
+    dot = StructuredLightDot(id=0, u=269.5, v=269.5, cabinet=[0, 0])
     meta = _meta([rect], [dot], screen_res=(540, 540))
     world = nominal_dot_positions_world(meta, cab, "flat")
     center = np.array(nominal_cabinet_centers_model_frame(cab, "flat")[(0, 0)])
@@ -93,9 +93,9 @@ def test_multirow_flat_wall_is_rigid():
     order = np.argsort([d.v for d in dots], kind="stable")
     ys = W[order, 1]
     assert all(ys[k] >= ys[k + 1] - 1e-9 for k in range(len(ys) - 1))
-    # EXACT (not just rigid-fit) match to the true y-up grid: world y == full
-    # wall height minus v (in mm), x == u. Pins both rigidity AND the frame.
-    true = np.array([[d.u * pitch / 1000.0, (rows * px - d.v) * pitch / 1000.0, 0.0]
+    # EXACT (not just rigid-fit) match to the true y-up pixel-centre grid:
+    # pixel index u sits physically at (u + 0.5) * pitch, and world y = (H - (v + 0.5)) * pitch.
+    true = np.array([[(d.u + 0.5) * pitch / 1000.0, (rows * px - (d.v + 0.5)) * pitch / 1000.0, 0.0]
                      for d in dots])
     assert np.allclose(W, true, atol=1e-9)
     assert _rigid_residual_m(W, true) < 1e-6
@@ -126,10 +126,10 @@ def test_curved_cabinet_dot_centroid_is_cabinet_center():
     cab = CabinetArray(cols=3, rows=1, cabinet_size_mm=[500.0, 500.0])
     shape = ShapePriorCurved(curved=ShapePriorCurvedBody(radius_mm=4000.0))
     rects = [CabinetRect(col=c, row=0, input_rect_px=[c*540, 0, 540, 540], pixel_pitch_mm=[500.0/540, 500.0/540]) for c in range(3)]
-    # 4 symmetric dots around each cabinet center -> centroid == center.
+    # 4 symmetric dots around each cabinet pixel-centre (269.5, 269.5) -> centroid == center.
     dots, did = [], 0
     for c in range(3):
-        for (u, v) in [(c*540+135, 135), (c*540+405, 135), (c*540+135, 405), (c*540+405, 405)]:
+        for (u, v) in [(c*540+134.5, 134.5), (c*540+404.5, 134.5), (c*540+134.5, 404.5), (c*540+404.5, 404.5)]:
             dots.append(StructuredLightDot(id=did, u=float(u), v=float(v), cabinet=[c, 0])); did += 1
     meta = _meta(rects, dots, screen_res=(1620, 540))
     world = nominal_dot_positions_world(meta, cab, shape)

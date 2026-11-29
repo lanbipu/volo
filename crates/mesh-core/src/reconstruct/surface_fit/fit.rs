@@ -69,15 +69,27 @@ pub fn fit_plane(pts: &[Vector3<f64>]) -> Option<PlaneFit> {
     if best.len() < 3 {
         return None;
     }
-    let centroid =
+    let mut centroid =
         best.iter().map(|&i| pts[i]).sum::<Vector3<f64>>() / best.len() as f64;
-    let normal = pca_smallest_axis(pts, &best, centroid);
-    let best_set: std::collections::HashSet<usize> = best.iter().copied().collect();
-    let outliers = (0..pts.len()).filter(|i| !best_set.contains(i)).collect();
+    let mut normal = pca_smallest_axis(pts, &best, centroid);
+    // One-step IRLS: re-classify inliers/outliers against the PCA-refined plane
+    // and refit once, guarded against collapsing RANSAC consensus.
+    let inliers: Vec<usize> = (0..pts.len())
+        .filter(|&i| normal.dot(&(pts[i] - centroid)).abs() < INLIER_THRESH_M)
+        .collect();
+    let final_inliers = if inliers.len() >= (best.len() / 2).max(3) {
+        centroid = inliers.iter().map(|&i| pts[i]).sum::<Vector3<f64>>() / inliers.len() as f64;
+        normal = pca_smallest_axis(pts, &inliers, centroid);
+        inliers
+    } else {
+        best
+    };
+    let inlier_set: std::collections::HashSet<usize> = final_inliers.iter().copied().collect();
+    let outliers = (0..pts.len()).filter(|i| !inlier_set.contains(i)).collect();
     Some(PlaneFit {
         normal,
         centroid,
-        inliers: best,
+        inliers: final_inliers,
         outliers,
     })
 }
@@ -142,70 +154,132 @@ pub fn fit_cylinder(pts: &[Vector3<f64>]) -> Option<CylinderFit> {
     if best.len() < 3 {
         return None;
     }
-    let (center_xy, radius_m) = kasa_circle(&xy, &best)?;
-    let best_set: std::collections::HashSet<usize> = best.iter().copied().collect();
-    let outliers = (0..pts.len()).filter(|i| !best_set.contains(i)).collect();
+    let (mut center_xy, mut radius_m) = kasa_circle(&xy, &best)?;
+    // One-step IRLS: re-classify inliers/outliers against the refined circle and
+    // refit once, guarded against collapsing consensus on noisy short arcs.
+    let refined_inliers: Vec<usize> = (0..xy.len())
+        .filter(|&i| {
+            pts[i].x.is_finite()
+                && pts[i].y.is_finite()
+                && pts[i].z.is_finite()
+                && ((xy[i] - center_xy).norm() - radius_m).abs() < INLIER_THRESH_M
+        })
+        .collect();
+    let final_inliers = if refined_inliers.len() >= (best.len() / 2).max(3) {
+        if let Some((c2, r2)) = kasa_circle(&xy, &refined_inliers) {
+            center_xy = c2;
+            radius_m = r2;
+            refined_inliers
+        } else {
+            best
+        }
+    } else {
+        best
+    };
+    let inlier_set: std::collections::HashSet<usize> = final_inliers.iter().copied().collect();
+    let outliers = (0..pts.len()).filter(|i| !inlier_set.contains(i)).collect();
     Some(CylinderFit {
         axis: Vector3::new(0.0, 0.0, 1.0),
         center_xy,
         radius_m,
-        inliers: best,
+        inliers: final_inliers,
         outliers,
     })
 }
 
-/// FIX-12 ③: 竖直轴假设的倾斜检测。把 inlier 按 z 中位数分上下两半，各自
+/// FIX-12 ③: 竖直轴假设的倾斜检测。把 inlier 按 z 分上下两半，各自
 /// Kåsa 拟圆比较圆心：真实轴倾斜 α 时两半圆心沿倾斜方向错开 ≈ α·Δz̄。
-/// 返回估计倾角（度）；样本不足 / 垂直杠杆臂太短（<0.2m，估不出）返回 None。
+/// 若 >=50% 点集中在同一底行导致中位数切分使下半为空，先尝试反转等号
+/// (`<= z_med` / `> z_med`)，仍不足再回退到中位高度 `(z_min + z_max) / 2` 分层。
 pub fn cylinder_tilt_deg(pts: &[Vector3<f64>], fit: &CylinderFit) -> Option<f64> {
-    if fit.inliers.len() < 6 {
+    let finite_inliers: Vec<usize> = fit
+        .inliers
+        .iter()
+        .copied()
+        .filter(|&i| pts[i].x.is_finite() && pts[i].y.is_finite() && pts[i].z.is_finite())
+        .collect();
+    if finite_inliers.len() < 6 {
         return None;
     }
-    let mut zs: Vec<f64> = fit.inliers.iter().map(|&i| pts[i].z).collect();
+    let mut zs: Vec<f64> = finite_inliers.iter().map(|&i| pts[i].z).collect();
     zs.sort_by(|a, b| a.total_cmp(b));
     let z_med = zs[zs.len() / 2];
     let xy: Vec<Vector2<f64>> = pts.iter().map(|p| Vector2::new(p.x, p.y)).collect();
-    let low: Vec<usize> = fit.inliers.iter().copied().filter(|&i| pts[i].z < z_med).collect();
-    let high: Vec<usize> = fit.inliers.iter().copied().filter(|&i| pts[i].z >= z_med).collect();
+    let mut low: Vec<usize> = finite_inliers.iter().copied().filter(|&i| pts[i].z < z_med).collect();
+    let mut high: Vec<usize> = finite_inliers.iter().copied().filter(|&i| pts[i].z >= z_med).collect();
     if low.len() < 3 || high.len() < 3 {
-        return None;
+        let low_le: Vec<usize> = finite_inliers.iter().copied().filter(|&i| pts[i].z <= z_med).collect();
+        let high_gt: Vec<usize> = finite_inliers.iter().copied().filter(|&i| pts[i].z > z_med).collect();
+        if low_le.len() >= 3 && high_gt.len() >= 3 {
+            low = low_le;
+            high = high_gt;
+        } else {
+            let z_mid = 0.5 * (zs[0] + zs[zs.len() - 1]);
+            low = finite_inliers.iter().copied().filter(|&i| pts[i].z <= z_mid).collect();
+            high = finite_inliers.iter().copied().filter(|&i| pts[i].z > z_mid).collect();
+            if low.len() < 3 || high.len() < 3 {
+                return None;
+            }
+        }
     }
     let (c_low, _) = kasa_circle(&xy, &low)?;
     let (c_high, _) = kasa_circle(&xy, &high)?;
     let z_low = low.iter().map(|&i| pts[i].z).sum::<f64>() / low.len() as f64;
     let z_high = high.iter().map(|&i| pts[i].z).sum::<f64>() / high.len() as f64;
     let dz = (z_high - z_low).abs();
-    if dz < 0.2 {
+    if !dz.is_finite() || dz < 0.2 {
         return None;
     }
-    Some(((c_high - c_low).norm() / dz).atan().to_degrees())
+    let dc = (c_high - c_low).norm();
+    if !dc.is_finite() {
+        return None;
+    }
+    Some((dc / dz).atan().to_degrees())
 }
 
-/// 三点定圆（外接圆）。共线返回 None。
+/// 三点定圆（外接圆），先平移至局部坐标原点以消除大坐标相消误差。共线返回 None。
 fn circle_from_3(a: Vector2<f64>, b: Vector2<f64>, c: Vector2<f64>) -> Option<(Vector2<f64>, f64)> {
-    let d = 2.0 * (a.x * (b.y - c.y) + b.x * (c.y - a.y) + c.x * (a.y - b.y));
+    let bp = b - a;
+    let cp = c - a;
+    let d = 2.0 * (bp.x * cp.y - bp.y * cp.x);
     if d.abs() < 1e-12 {
         return None;
     }
-    let a2 = a.x * a.x + a.y * a.y;
-    let b2 = b.x * b.x + b.y * b.y;
-    let c2 = c.x * c.x + c.y * c.y;
-    let ux = (a2 * (b.y - c.y) + b2 * (c.y - a.y) + c2 * (a.y - b.y)) / d;
-    let uy = (a2 * (c.x - b.x) + b2 * (a.x - c.x) + c2 * (b.x - a.x)) / d;
-    let center = Vector2::new(ux, uy);
-    Some((center, (a - center).norm()))
+    let b2 = bp.norm_squared();
+    let c2 = cp.norm_squared();
+    let ux = (b2 * cp.y - c2 * bp.y) / d;
+    let uy = (c2 * bp.x - b2 * cp.x) / d;
+    let rel = Vector2::new(ux, uy);
+    let r = rel.norm();
+    if !r.is_finite() {
+        return None;
+    }
+    Some((a + rel, r))
 }
 
-/// Kåsa 代数最小二乘圆拟合：解 D x + E y + F = -(x²+y²)。
+/// 质心中心化 Kåsa 代数最小二乘圆拟合：解 D x' + E y' + F = -(x'²+y'²)。
+/// 先减去 2D 质心以消除千米级全站仪坐标导致的法方程病态（κ ∝ (X0/R)^4）。
 fn kasa_circle(xy: &[Vector2<f64>], idx: &[usize]) -> Option<(Vector2<f64>, f64)> {
+    if idx.len() < 3 {
+        return None;
+    }
     let n = idx.len() as f64;
+    let mean = idx.iter().map(|&i| xy[i]).sum::<Vector2<f64>>() / n;
     let (mut sx, mut sy, mut sxx, mut syy, mut sxy) = (0.0, 0.0, 0.0, 0.0, 0.0);
     let (mut sxz, mut syz, mut sz) = (0.0, 0.0, 0.0);
     for &i in idx {
-        let (x, y) = (xy[i].x, xy[i].y);
+        let x = xy[i].x - mean.x;
+        let y = xy[i].y - mean.y;
         let z = -(x * x + y * y);
         sx += x; sy += y; sxx += x * x; syy += y * y; sxy += x * y;
         sxz += x * z; syz += y * z; sz += z;
+    }
+    // Reject near-collinear 2D projections before LU solve (nalgebra LU only
+    // catches exact 0 pivots, so ~1e-15 noise on collinear points produces 1e12 m centers).
+    let det2 = sxx * syy - sxy * sxy;
+    let tr = sxx + syy;
+    if !det2.is_finite() || !tr.is_finite() || tr <= 1e-12 || det2 <= 1e-12 * tr * tr {
+        return None;
     }
     let m = Matrix3::new(sxx, sxy, sx, sxy, syy, sy, sx, sy, n);
     let rhs = Vector3::new(sxz, syz, sz);
@@ -213,11 +287,17 @@ fn kasa_circle(xy: &[Vector2<f64>], idx: &[usize]) -> Option<(Vector2<f64>, f64)
     let (dd, ee, ff) = (sol[0], sol[1], sol[2]);
     let cx = -dd / 2.0;
     let cy = -ee / 2.0;
-    let r = (cx * cx + cy * cy - ff).sqrt();
-    if !r.is_finite() {
+    let r2 = cx * cx + cy * cy - ff;
+    if !r2.is_finite() || r2 <= 1e-12 {
         return None;
     }
-    Some((Vector2::new(cx, cy), r))
+    let r = r2.sqrt();
+    let center_x = cx + mean.x;
+    let center_y = cy + mean.y;
+    if !r.is_finite() || !center_x.is_finite() || !center_y.is_finite() {
+        return None;
+    }
+    Some((Vector2::new(center_x, center_y), r))
 }
 
 #[cfg(test)]
@@ -269,5 +349,59 @@ mod tests {
         assert!(fit.normal.z.abs() > 0.99, "normal={:?}", fit.normal);
         assert_eq!(fit.inliers.len(), 25);
         assert_eq!(fit.outliers.len(), 3);
+    }
+
+    #[test]
+    fn fit_cylinder_accurate_under_kilometer_total_station_offset() {
+        // Survey coordinates shifted by (+10000m, +20000m) — uncentered Kåsa
+        // normal equations suffer κ ∝ (X0/R)^4 catastrophic cancellation.
+        let offset = Vector3::new(10_000.0, 20_000.0, 500.0);
+        let pts: Vec<Vector3<f64>> = cylinder_arc_with_outliers()
+            .into_iter()
+            .map(|p| p + offset)
+            .collect();
+        let fit = fit_cylinder(&pts).expect("should fit shifted cylinder");
+        assert!(
+            (fit.radius_m - 9.5).abs() < 1e-3,
+            "shifted radius={} expected 9.5",
+            fit.radius_m
+        );
+        assert!(
+            (fit.center_xy - Vector2::new(10_001.0, 20_000.5)).norm() < 1e-3,
+            "shifted center={:?}",
+            fit.center_xy
+        );
+        assert_eq!(fit.outliers.len(), 2);
+    }
+
+    #[test]
+    fn cylinder_tilt_handles_bottom_heavy_z_distribution() {
+        // 60% of points sit at the exact bottom z=1.0, 40% at z=4.0 with a 3° tilt.
+        // Previously `pts[i].z < z_med` left `low` empty and returned None.
+        let r = 8.0_f64;
+        let tilt_rad = 3.0_f64.to_radians();
+        let mut pts = Vec::new();
+        for k in 0..12 {
+            let t = -50.0_f64.to_radians() + 100.0_f64.to_radians() * (k as f64 / 11.0);
+            pts.push(Vector3::new(r * t.cos(), r * t.sin(), 1.0));
+        }
+        for k in 0..8 {
+            let t = -50.0_f64.to_radians() + 100.0_f64.to_radians() * (k as f64 / 7.0);
+            let dz = 3.0;
+            pts.push(Vector3::new(
+                r * t.cos() + dz * tilt_rad.tan(),
+                r * t.sin(),
+                1.0 + dz,
+            ));
+        }
+        let fit = CylinderFit {
+            axis: Vector3::new(0.0, 0.0, 1.0),
+            center_xy: Vector2::zeros(),
+            radius_m: r,
+            inliers: (0..pts.len()).collect(),
+            outliers: vec![],
+        };
+        let deg = cylinder_tilt_deg(&pts, &fit).expect("must detect tilt with bottom-heavy z");
+        assert!((deg - 3.0).abs() < 0.2, "got tilt={deg}°");
     }
 }

@@ -195,6 +195,7 @@ def segment_code_region(frames: list[np.ndarray], *, sentinel_threshold: float,
 
 def index_plateau_segments(region: list[np.ndarray], *, expected: int,
                            roi: tuple[int, int, int, int] | None = None,
+                           full_scale: float | None = None,
                            ) -> list[tuple[int, int]]:
     """Split into `expected` plateaus; return each plateau's (start, end) span
     (end exclusive) within `region`. Raises if the count != expected.
@@ -205,20 +206,40 @@ def index_plateau_segments(region: list[np.ndarray], *, expected: int,
         so each frame is its own one-frame plateau.
       - recorded video (each logical frame held over many camera frames): group
         by CHANGED-PIXEL COUNT, not global mean — a sparse dot pattern barely
-        moves the global mean, but a transition flips many dot pixels at once."""
+        moves the global mean, but a transition flips many dot pixels at once.
+        Pixel-change threshold scales with `full_scale` (255 for 8-bit, 1023 for
+        10-bit DPX) with a dim-scene fallback."""
     if not region:
         raise ValueError("empty code region")
     if len(region) == expected:
         return [(i, i + 1) for i in range(len(region))]
+    fs = float(full_scale) if full_scale is not None else frames_full_scale(region)
+
     def _crop(f: np.ndarray) -> np.ndarray:
         if roi is None:
             return f
         x, y, w, h = roi
         return f[y:y + h, x:x + w]
-    changed = np.array([0] + [
-        int((np.abs(_crop(region[i]).astype(np.int16)
-                    - _crop(region[i - 1]).astype(np.int16)) > 64).sum())
-        for i in range(1, len(region))])
+
+    # Stream in a single O(W*H) pass (holding only prev + cur int32 crops rather
+    # than materializing the whole code region twice) so 4K captures stay <100 MB.
+    hi_thr = max(16.0, 0.20 * fs)
+    lo_thr = max(4.0, 0.05 * fs)
+    hi_changed = np.zeros(len(region), dtype=np.int64)
+    lo_changed = np.zeros(len(region), dtype=np.int64)
+    prev = _crop(region[0]).astype(np.int32)
+    for i in range(1, len(region)):
+        cur = _crop(region[i]).astype(np.int32)
+        d = np.abs(cur - prev)
+        hi_changed[i] = int(np.count_nonzero(d > hi_thr))
+        lo_changed[i] = int(np.count_nonzero(d > lo_thr))
+        prev = cur
+
+    changed = hi_changed
+    if int(changed.max()) <= 1:
+        # Dim/oblique capture where lit dots differ by < 20% of full scale (also
+        # catches single-pixel noise since `changed > max(1, 1 // 4)` never fires).
+        changed = lo_changed
     thr = max(1, int(changed.max()) // 4)
     bounds = [0] + [i for i in range(1, len(region)) if changed[i] > thr] + [len(region)]
     segs = [(bounds[k], bounds[k + 1]) for k in range(len(bounds) - 1) if bounds[k + 1] > bounds[k]]
@@ -228,10 +249,12 @@ def index_plateau_segments(region: list[np.ndarray], *, expected: int,
 
 
 def index_plateaus(region: list[np.ndarray], *, expected: int,
-                   roi: tuple[int, int, int, int] | None = None) -> list[int]:
+                   roi: tuple[int, int, int, int] | None = None,
+                   full_scale: float | None = None) -> list[int]:
     """Middle frame index of each plateau (see index_plateau_segments)."""
     return [(a + b) // 2
-            for (a, b) in index_plateau_segments(region, expected=expected, roi=roi)]
+            for (a, b) in index_plateau_segments(
+                region, expected=expected, roi=roi, full_scale=full_scale)]
 
 
 def _weighted_dot_center(crop: np.ndarray, labels: np.ndarray, label_id: int,
@@ -528,8 +551,10 @@ def run_decode_structured_light(cmd: DecodeStructuredLightInput) -> int:
 
     # Pass 2: sentinel segmentation + plateau indexing, restricted to the ROI.
     try:
+        full_scale = frames_full_scale(frames)
         s, e = segment_code_region(frames, sentinel_threshold=cmd.sentinel_threshold, roi=roi)
-        segments = index_plateau_segments(frames[s:e], expected=total_bits + 1, roi=roi)
+        segments = index_plateau_segments(
+            frames[s:e], expected=total_bits + 1, roi=roi, full_scale=full_scale)
     except ValueError as exc:
         write_event(ErrorEvent(event="error", code="decode_failed", message=str(exc), fatal=True))
         return 1
@@ -581,8 +606,6 @@ def run_decode_structured_light(cmd: DecodeStructuredLightInput) -> int:
         for j, sd in enumerate(seeds):
             d = float(dist[j, nn[j]])
             overlaps[j] = float((sd["r_obs"] + seeds[int(nn[j])]["r_obs"]) / max(d, 1e-6))
-
-    full_scale = frames_full_scale(frames)
 
     def _saturation(x: float, y: float) -> float:
         ix, iy = int(round(x)), int(round(y))

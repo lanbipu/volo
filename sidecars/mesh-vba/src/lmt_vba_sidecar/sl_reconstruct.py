@@ -131,6 +131,25 @@ def _self_calibrate_inline(meta, corr_files, cmd):
     return res.K, res.dist, image_size
 
 
+def _effective_sigma_px(pt) -> float:
+    """Derive per-observation standard deviation (px) from SL decoder quality fields.
+
+    Combines measured temporal anchor-plateau jitter ``pt.sigma_px`` in quadrature
+    with a 0.3 px spatial-localization floor (PSF asymmetry, pitch & distortion
+    residuals) so static tripod dots do not collapse Huber's hinge or create a
+    100x weight cliff vs points without temporal jitter. Scales inversely with
+    ``sqrt(confidence)`` so saturated/low-margin dots are down-weighted in BA.
+    """
+    raw_sigma = pt.sigma_px
+    if raw_sigma is not None and np.isfinite(raw_sigma) and float(raw_sigma) >= 0.0:
+        base = min(float(np.hypot(float(raw_sigma), 0.3)), 5.0)
+    else:
+        base = 1.0
+    raw_conf = float(pt.confidence)
+    conf = min(max(raw_conf, 0.1), 1.0) if np.isfinite(raw_conf) else 0.1
+    return base / float(np.sqrt(conf))
+
+
 def run_reconstruct_structured_light(cmd: ReconstructStructuredLightInput) -> int:
     write_event(ProgressEvent(event="progress", stage="load", percent=0.0, message="loading sl_meta + correspondences"))
 
@@ -245,7 +264,13 @@ def run_reconstruct_structured_light(cmd: ReconstructStructuredLightInput) -> in
                 continue  # dot references a cabinet not in meta.cabinets (hand-edited meta)
             p_local = sl_local_mm(rect_by_cr[cr], cu, cv, pitch_by_cr[cr][0], pitch_by_cr[cr][1])
             pixel = _undistort_obs(np.array([pt.x, pt.y], dtype=float), K, dist)
-            observations.append(Observation(camera_idx=cam_idx, cabinet_idx=cab_idx, p_local=p_local, pixel=pixel))
+            observations.append(Observation(
+                camera_idx=cam_idx,
+                cabinet_idx=cab_idx,
+                p_local=p_local,
+                pixel=pixel,
+                sigma_px=_effective_sigma_px(pt),
+            ))
             per_view_cab_corners.setdefault((cam_idx, cab_idx), []).append((p_local, pixel))
             per_cabinet_views.setdefault(cab_idx, set()).add(cam_idx)
             per_cabinet_points[cab_idx] = per_cabinet_points.get(cab_idx, 0) + 1

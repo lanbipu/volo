@@ -216,8 +216,11 @@ def solve_sl_intrinsics(object_points, image_points, image_size, *, max_rms_px: 
             # DOF, so OR them, not AND: a lens with real k3 but a centered sensor
             # (p1=p2~0, the common case) would otherwise drop its observable k3 and fall
             # back to radial2. Unobservable extra coeffs come out ~0 and are harmless.
-            k3_ok = abs(d2.flatten()[4]) > s2[8] if len(s2) > 8 else False
-            tan_ok = (abs(d2.flatten()[2]) > s2[6] and abs(d2.flatten()[3]) > s2[7]
+            # Physical significance floor prevents float32 rounding dust (~1e-7)
+            # on distortion-free data from triggering the 5-param full model.
+            k3_ok = abs(d2.flatten()[4]) > max(float(s2[8]), 1e-4) if len(s2) > 8 else False
+            tan_ok = (abs(d2.flatten()[2]) > max(float(s2[6]), 1e-5)
+                      and abs(d2.flatten()[3]) > max(float(s2[7]), 1e-5)
                       if len(s2) > 7 else False)
             if r2 <= rms * 1.05 and (k3_ok or tan_ok):
                 rms, K, dist, rvecs, tvecs, std_int, model = r2, K2, d2, rv2, t2, si2, "full"

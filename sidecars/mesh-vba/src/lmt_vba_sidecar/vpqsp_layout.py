@@ -151,8 +151,11 @@ def marker_center_px(
         )
     cell_w = w_px / markers_x
     cell_h = h_px / markers_y
-    cx = (mc + 0.5) * cell_w
-    cy = (mr + 0.5) * cell_h
+    # Pixel-centre convention (aligned with vpcal::uv_to_pattern_pixel): pixel
+    # index i spans [i, i+1] physically, so physical cell centre (mc+0.5)*cell_w
+    # maps to continuous pixel index (mc+0.5)*cell_w - 0.5.
+    cx = (mc + 0.5) * cell_w - 0.5
+    cy = (mr + 0.5) * cell_h - 0.5
     return cx, cy
 
 
@@ -165,21 +168,21 @@ def marker_blit_origin_and_center_px(
     resolution_px: tuple[int, int],
 ) -> tuple[int, int, float, float]:
     """(x0, y0, cx_actual, cy_actual): the integer blit origin the renderer uses
-    AND the actual post-blit marker centre on the cabinet canvas.
+    AND the actual post-blit marker centre on the cabinet canvas (pixel-index).
 
-    FIX-6 single source: the renderer blits the marker template at
-    ``round(ideal_center) - marker_px // 2``, which quantises the centre by up
-    to 0.5px (round) plus a constant +0.5px for ODD marker_px (integer-floor
-    half-size) — up to ~0.83px combined, i.e. 0.5–1.6mm of systematic nominal
-    error at LED pitches. Both the renderer and the local-mm lookup derive from
-    THIS function, so rendered position and nominal coordinate agree exactly
-    (the rendering itself is unchanged)."""
+    FIX-6 single source: the template's baked Gaussian dot sits at
+    ``(marker_px - 1) / 2.0`` in template pixel-index coordinates, so choosing
+    ``x0 = round(cx - (marker_px - 1) / 2.0)`` aligns the rendered dot as
+    closely as possible (<= 0.5 px) to the ideal cell centre ``cx``. Both the
+    renderer and ``marker_local_mm`` derive from THIS function, so rendered
+    position and nominal coordinate agree exactly."""
     cx, cy = marker_center_px(
         local_id, markers_x=markers_x, markers_y=markers_y, resolution_px=resolution_px
     )
-    x0 = int(round(cx)) - int(marker_px) // 2
-    y0 = int(round(cy)) - int(marker_px) // 2
-    return x0, y0, x0 + marker_px / 2.0, y0 + marker_px / 2.0
+    half = (int(marker_px) - 1) / 2.0
+    x0 = int(round(cx - half))
+    y0 = int(round(cy - half))
+    return x0, y0, x0 + half, y0 + half
 
 
 def marker_local_mm(
@@ -194,9 +197,10 @@ def marker_local_mm(
     """Local-mm [x, y, 0] of `local_id`'s ACTUAL (post-blit) marker centre,
     center origin, +y up.
 
-    Identical convention to screen_mapping.charuco_corner_local_mm: subtract half
-    the canvas to move edge-origin → center, scale by the cabinet's own pitch, and
-    flip y so larger pixel-y (lower on the displayed pattern) → smaller local y.
+    Pixel-centre convention (aligned with vpcal::uv_to_pattern_pixel): pixel
+    index ``i`` has its physical LED centre at ``(i + 0.5) · pitch`` from the
+    cabinet's top-left corner, so relative to the cabinet centre ``W/2`` its
+    signed offset is ``((cx + 0.5) - W/2) · pitch_x`` (and y flipped for +y up).
     FIX-6: the centre is the blit-quantised one the renderer actually painted
     (marker_blit_origin_and_center_px), not the ideal grid-cell centre.
     """
@@ -206,8 +210,8 @@ def marker_local_mm(
     )
     w_px, h_px = float(resolution_px[0]), float(resolution_px[1])
     pitch_x, pitch_y = float(pixel_pitch_mm[0]), float(pixel_pitch_mm[1])
-    x_mm = (cx - w_px / 2.0) * pitch_x
-    y_mm = (h_px / 2.0 - cy) * pitch_y
+    x_mm = ((cx + 0.5) - w_px / 2.0) * pitch_x
+    y_mm = (h_px / 2.0 - (cy + 0.5)) * pitch_y
     return np.array([x_mm, y_mm, 0.0], dtype=float)
 
 
@@ -262,7 +266,8 @@ def build_marker_template(
             x1 = int(round(m + (c + 1) * cell - pad))
             img[y0:y1, x0:x1] = 255
     if bake_dot:
-        splat_gaussian_dot(img, size_px / 2.0, size_px / 2.0, sigma=panel_size * 0.045, peak=255)
+        dot_c = (size_px - 1) / 2.0
+        splat_gaussian_dot(img, dot_c, dot_c, sigma=panel_size * 0.045, peak=255)
     return img
 
 

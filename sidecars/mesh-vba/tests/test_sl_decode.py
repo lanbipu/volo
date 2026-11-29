@@ -742,3 +742,24 @@ def test_sentinel_found_on_oblique_partial_fill_roi():
     frames = [sentinel, dark, dark, sentinel]
     s, e = segment_code_region(frames, sentinel_threshold=0.85)
     assert (s, e) == (1, 3)
+
+
+def test_index_plateaus_scales_pixel_diff_threshold_for_10bit_dpx():
+    """10-bit uint16 DPX frames (full_scale=1023) with +/-90 code-value flicker
+    inside a plateau must NOT falsely split plateaus (old hardcoded >64 broke
+    10-bit captures, since 64/1023 is only 6% of full scale)."""
+    from lmt_vba_sidecar.sl_decode import index_plateau_segments
+
+    def mk10(val, noise=0):
+        img = _np.full((60, 80), val, dtype=_np.uint16)
+        img[10:20, 10:20] = val + noise
+        return img
+
+    # Two held plateaus (3 frames each): plateau 0 at ~900, plateau 1 at ~100,
+    # with an 80-count flicker (>64!) inside plateau 0 that is well below 0.20*1023 (~205).
+    region = [
+        mk10(900, 0), mk10(900, 80), mk10(900, 0),
+        mk10(100, 0), mk10(100, 75), mk10(100, 0),
+    ]
+    segs = index_plateau_segments(region, expected=2)
+    assert segs == [(0, 3), (3, 6)]

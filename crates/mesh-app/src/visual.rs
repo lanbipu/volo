@@ -31,31 +31,33 @@ use volo_shared::error::{VoloError, VoloResult};
 
 use crate::projects::load_project_yaml_from_path;
 
-/// Block the calling (synchronous) thread on an adapter future, working whether
-/// or not a tokio runtime is already running on this thread.
+fn run_on_fresh_rt<F: std::future::Future>(fut: F) -> VoloResult<F::Output> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| VoloError::Other(format!("tokio runtime: {e}")))?;
+    Ok(rt.block_on(fut))
+}
+
+/// Block the calling (synchronous) thread on an adapter future, working from
+/// plain OS threads (CLI / unit tests), tokio `spawn_blocking` threads (async
+/// Tauri commands), `current_thread` runtimes, and starved multi-thread pools
+/// without panicking or deadlocking.
 ///
-/// FIX (review #4): the old `rt()` always built a fresh `tokio::runtime::Runtime`
-/// and `block_on`'d it. That panics with *"Cannot start a runtime from within a
-/// runtime"* the moment any **async** Tauri command (which runs on Tauri's
-/// worker runtime) calls one of these sync `run_*` helpers. We avoid that:
-///   - If we're already inside a tokio runtime (the Tauri / async case), use
-///     `block_in_place` to move off the async worker, then drive the future on
-///     the current runtime handle — no nested runtime is created.
-///   - If there is no ambient runtime (the CLI / unit-test case), spin up a
-///     short-lived current-thread runtime and block on it.
-///
-/// The workspace tokio enables `rt` + `process`; the adapter spawns the sidecar
-/// via tokio process, so a current-thread (single-threaded) runtime is enough.
-fn block_on_future<F: std::future::Future>(fut: F) -> VoloResult<F::Output> {
-    match tokio::runtime::Handle::try_current() {
-        Ok(handle) => Ok(tokio::task::block_in_place(|| handle.block_on(fut))),
-        Err(_) => {
-            let rt = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .map_err(|e| VoloError::Other(format!("tokio runtime: {e}")))?;
-            Ok(rt.block_on(fut))
-        }
+/// When an ambient tokio runtime is detected, we run a fresh isolated
+/// `current_thread` runtime on a scoped OS thread instead of borrowing the
+/// caller's `Handle` (borrowing `Handle::block_on` from a blocked `current_thread`
+/// thread or starved worker pool deadlocks on IO/process/spawned tasks).
+fn block_on_future<F>(fut: F) -> VoloResult<F::Output>
+where
+    F: std::future::Future + Send,
+    F::Output: Send,
+{
+    if tokio::runtime::Handle::try_current().is_ok() {
+        std::thread::scope(|s| s.spawn(move || run_on_fresh_rt(fut)).join())
+            .map_err(|_| VoloError::Other("mesh-vba worker thread panicked".into()))?
+    } else {
+        run_on_fresh_rt(fut)
     }
 }
 
@@ -1626,23 +1628,31 @@ pub fn register_visual_run(
     use mesh_core::sampling::SamplingMode;
     use mesh_core::uncertainty::Uncertainty;
 
-    const VISUAL_VERTEX_UNCERTAINTY_M: f64 = 0.005;
+    const DEFAULT_VISUAL_VERTEX_UNCERTAINTY_MM: f64 = 5.0;
 
     let report = load_pose_report(pose_report_path)?;
     let camera_count = max_observed_views(&report);
-    let vertices_mm = crate::fuse::build_visual_vertex_points(screen_id, &report)?;
 
     let cfg = load_project_yaml_from_path(project_path)?;
     let screen_cfg = load_screen(&cfg, screen_id)?;
     let cabinet_array = crate::export::build_cabinet_array(screen_cfg)?;
     let shape_prior = crate::export::build_shape_prior(screen_cfg)?;
 
-    let mut points: Vec<MeasuredPoint> = vertices_mm
+    let vertices = crate::fuse::build_visual_vertex_estimates(
+        screen_id,
+        cabinet_array.rows,
+        &report,
+    )?;
+
+    let mut points: Vec<MeasuredPoint> = vertices
         .into_iter()
-        .map(|(name, p_mm)| MeasuredPoint {
+        .map(|(name, est)| MeasuredPoint {
             name,
-            position: p_mm / 1000.0,
-            uncertainty: Uncertainty::Isotropic(VISUAL_VERTEX_UNCERTAINTY_M),
+            position: est.position_mm / 1000.0,
+            uncertainty: match est.covariance_mm2 {
+                Some(cov) => Uncertainty::Covariance3x3(cov),
+                None => Uncertainty::Isotropic(DEFAULT_VISUAL_VERTEX_UNCERTAINTY_MM),
+            },
             source: PointSource::VisualBA { camera_count },
         })
         .collect();
@@ -2610,7 +2620,12 @@ output:
         );
 
         let measured_path = dir.path().join("measurements/MAIN_visual_measured.yaml");
-        let vertices_mm = crate::fuse::build_visual_vertex_points("MAIN", &load_pose_report(&report_path).unwrap()).unwrap();
+        let vertices_mm = crate::fuse::build_visual_vertex_points(
+            "MAIN",
+            1,
+            &load_pose_report(&report_path).unwrap(),
+        )
+        .unwrap();
         assert_eq!(vertices_mm.len(), 6, "2x1 wall has 6 grid vertices");
         assert!(vertices_mm.contains_key("MAIN_V001_R001"));
         assert!(vertices_mm.contains_key("MAIN_V003_R002"));
@@ -2626,8 +2641,87 @@ output:
         let yaml = std::fs::read_to_string(&measured_path).unwrap();
         assert!(yaml.contains("MAIN_V001_R001"));
         assert!(yaml.contains("camera_count: 5"));
-        assert!(yaml.contains("0.005"), "uncertainty in meters");
+        assert!(yaml.contains("!isotropic 5.0"), "fallback uncertainty must be in mm (5.0), got:\n{yaml}");
         assert!(yaml.contains("0.5"), "500mm corner → 0.5m vertex");
+    }
+
+    #[test]
+    fn register_visual_run_multirow_flips_rows_and_propagates_covariance_mm2() {
+        let dir = tempdir().unwrap();
+        let project_yaml = r#"
+project:
+  name: VBA_MultiRow
+  unit: mm
+screens:
+  MAIN:
+    cabinet_count: [1, 2]
+    cabinet_size_mm: [500.0, 500.0]
+    pixels_per_cabinet: [256, 256]
+    shape_prior:
+      type: flat
+    shape_mode: rectangle
+    irregular_mask: []
+coordinate_system:
+  origin_point: MAIN_V001_R001
+  x_axis_point: MAIN_V002_R001
+  xy_plane_point: MAIN_V001_R003
+output:
+  target: neutral
+  obj_filename: "{screen_id}.obj"
+  weld_vertices_tolerance_mm: 1.0
+  triangulate: true
+"#;
+        std::fs::write(dir.path().join("project.yaml"), project_yaml).unwrap();
+        let report_path = dir.path().join("measurements/MAIN_cabinet_pose_report.json");
+        std::fs::create_dir_all(report_path.parent().unwrap()).unwrap();
+        let report = serde_json::json!({
+            "schema_version": "visual_pose_report.v1",
+            "frame": {},
+            "cabinet_poses": [
+                {
+                    "cabinet_id": "V000_R000",
+                    "position_mm": [250.0, 750.0, 0.0],
+                    "normal": [0.0, 0.0, 1.0],
+                    "rotation_matrix": [[1,0,0],[0,1,0],[0,0,1]],
+                    "corners_mm": [[0.0, 500.0, 0.0], [500.0, 500.0, 0.0], [500.0, 1000.0, 0.0], [0.0, 1000.0, 0.0]],
+                    "observed_views": 4,
+                    "quality": "ok",
+                    "covariance_mm2": null
+                },
+                {
+                    "cabinet_id": "V000_R001",
+                    "position_mm": [250.0, 250.0, 0.0],
+                    "normal": [0.0, 0.0, 1.0],
+                    "rotation_matrix": [[1,0,0],[0,1,0],[0,0,1]],
+                    "corners_mm": [[0.0, 0.0, 0.0], [500.0, 0.0, 0.0], [500.0, 500.0, 0.0], [0.0, 500.0, 0.0]],
+                    "observed_views": 4,
+                    "quality": "ok",
+                    "covariance_mm2": [[2.25, 0.0, 0.0], [0.0, 2.25, 0.0], [0.0, 0.0, 4.0]]
+                }
+            ]
+        });
+        std::fs::write(&report_path, serde_json::to_string_pretty(&report).unwrap()).unwrap();
+
+        use volo_shared::data;
+        let db = data::open(&dir.path().join("test.sqlite")).unwrap();
+        {
+            let mut conn = db.lock().unwrap();
+            data::schema::migrate(&mut conn).unwrap();
+        }
+        let _ = register_visual_run(db, dir.path(), "MAIN", &report_path, None).unwrap();
+        let measured = crate::measurements::load_measurements_from_path(
+            &dir.path().join("measurements/MAIN_visual_measured.yaml"),
+        )
+        .unwrap();
+        let v_bot = measured.find("MAIN_V001_R001").unwrap();
+        let v_mid = measured.find("MAIN_V001_R002").unwrap();
+        let v_top = measured.find("MAIN_V001_R003").unwrap();
+        assert!((v_bot.position.y - 0.0).abs() < 1e-6);
+        assert!((v_mid.position.y - 0.5).abs() < 1e-6);
+        assert!((v_top.position.y - 1.0).abs() < 1e-6);
+        assert!(matches!(v_bot.uncertainty, mesh_core::uncertainty::Uncertainty::Covariance3x3(_)));
+        assert!(matches!(v_mid.uncertainty, mesh_core::uncertainty::Uncertainty::Covariance3x3(_)));
+        assert!(matches!(v_top.uncertainty, mesh_core::uncertainty::Uncertainty::Isotropic(s) if (s - 5.0).abs() < 1e-9));
     }
 
     #[test]
@@ -2667,7 +2761,12 @@ output:
             )],
         );
 
-        let vertices = crate::fuse::build_visual_vertex_points("MAIN", &load_pose_report(&report_path).unwrap()).unwrap();
+        let vertices = crate::fuse::build_visual_vertex_points(
+            "MAIN",
+            1,
+            &load_pose_report(&report_path).unwrap(),
+        )
+        .unwrap();
         assert_eq!(vertices.len(), 4, "single present cabinet → 4 corners, 4 unique vertices");
         assert!(!vertices.contains_key("MAIN_V003_R001"));
     }
@@ -2700,5 +2799,27 @@ output:
         // 无 patterns 目录 = 空表不报错
         let empty = tempdir().unwrap();
         assert!(run_scan_patterns(empty.path()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn block_on_future_works_from_plain_worker_and_spawn_blocking_threads() {
+        // 1. Plain OS thread (no ambient tokio runtime).
+        assert_eq!(block_on_future(async { 11 }).unwrap(), 11);
+
+        // 2. Multi-threaded tokio runtime: both worker thread AND spawn_blocking thread.
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let (from_worker, from_blocking) = rt.block_on(async {
+            let w = block_on_future(async { 22 }).unwrap();
+            let b = tokio::task::spawn_blocking(|| block_on_future(async { 33 }).unwrap())
+                .await
+                .unwrap();
+            (w, b)
+        });
+        assert_eq!(from_worker, 22);
+        assert_eq!(from_blocking, 33);
     }
 }
