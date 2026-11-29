@@ -65,7 +65,7 @@ pub fn run_with(
     // text is built from a validated integer here rather than bound as a param.
     let age_modifier = format!("-{age_retention_days} days");
 
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
 
     // Wrap probed_at/sampled_at in datetime() so SQLite normalises ISO-8601
     // 'T...Z' strings and space-separated CURRENT_TIMESTAMP output to the

@@ -22,7 +22,7 @@ pub struct ConfigSnapshot {
 }
 
 pub fn insert(db: &Db, s: &ConfigSnapshot) -> VoloResult<i64> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     conn.execute(
         "INSERT INTO ini_config_snapshots (
             scan_run_id, machine_id, file_path, ue_version, domain,
@@ -52,7 +52,7 @@ fn row_to_snapshot(row: &rusqlite::Row) -> rusqlite::Result<ConfigSnapshot> {
 }
 
 pub fn list_for_run(db: &Db, scan_run_id: i64) -> VoloResult<Vec<ConfigSnapshot>> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let mut stmt = conn.prepare(
         "SELECT id, scan_run_id, machine_id, file_path, ue_version, domain,
                 section, key_name, value, line_number
@@ -67,7 +67,7 @@ pub fn list_for_run(db: &Db, scan_run_id: i64) -> VoloResult<Vec<ConfigSnapshot>
 }
 
 pub fn list_for_run_domain(db: &Db, scan_run_id: i64, domain: &str) -> VoloResult<Vec<ConfigSnapshot>> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let mut stmt = conn.prepare(
         "SELECT id, scan_run_id, machine_id, file_path, ue_version, domain,
                 section, key_name, value, line_number

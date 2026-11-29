@@ -150,6 +150,63 @@ fn stderr_tail(buf: &Option<Arc<Mutex<Vec<u8>>>>) -> String {
         .unwrap_or_default()
 }
 
+fn kill_process_tree(pid: Option<u32>) {
+    let Some(pid) = pid else {
+        return;
+    };
+    #[cfg(unix)]
+    {
+        extern "C" {
+            fn killpg(pgrp: i32, sig: i32) -> i32;
+        }
+        const SIGKILL: i32 = 9;
+        if let Ok(pgid) = i32::try_from(pid) {
+            if pgid > 0 {
+                unsafe {
+                    killpg(pgid, SIGKILL);
+                }
+            }
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let _ = std::process::Command::new("taskkill")
+            .args(["/F", "/T", "/PID", &pid.to_string()])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+    }
+}
+
+struct ChildTreeGuard {
+    pid: Option<u32>,
+}
+
+impl ChildTreeGuard {
+    fn new(pid: Option<u32>) -> Self {
+        Self { pid }
+    }
+    fn disarm(&mut self) {
+        self.pid = None;
+    }
+}
+
+impl Drop for ChildTreeGuard {
+    fn drop(&mut self) {
+        if let Some(pid) = self.pid.take() {
+            kill_process_tree(Some(pid));
+        }
+    }
+}
+
+async fn kill_process_tree_async(pid: Option<u32>) {
+    if pid.is_none() {
+        return;
+    }
+    let _ = tokio::task::spawn_blocking(move || kill_process_tree(pid)).await;
+}
+
 /// Run the sidecar and return the raw `data` of its `result` event. Each
 /// subcommand emits a different result shape, so the caller deserializes the
 /// returned [`Value`] into the concrete type it expects.
@@ -160,6 +217,18 @@ pub async fn run_sidecar(req: SidecarRequest) -> VbaResult<SidecarOutput> {
     // (GBK on zh-CN), which cannot encode every character the NDJSON events
     // may carry — force UTF-8 like the vpcal/tracksim spawn path does.
     cmd.env("PYTHONUTF8", "1");
+    #[cfg(windows)]
+    {
+        // Tauri is a GUI process; prevent console window flashes when launching
+        // Python/PyInstaller sidecar executables on Windows.
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    #[cfg(unix)]
+    {
+        // Place the sidecar in its own process group so cancel kills both the
+        // PyInstaller bootloader and its worker subprocess.
+        cmd.process_group(0);
+    }
     cmd.arg(&req.subcommand)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -167,6 +236,10 @@ pub async fn run_sidecar(req: SidecarRequest) -> VbaResult<SidecarOutput> {
         .kill_on_drop(true);
 
     let mut child = cmd.spawn()?;
+    let child_pid = child.id();
+    // RAII guard ensures any early error return (write_payload / protocol error)
+    // or future drop/abort kills the entire process tree, not just the bootloader.
+    let mut tree_guard = ChildTreeGuard::new(child_pid);
     let stderr_buf = spawn_stderr_drain(&mut child);
 
     write_payload(&mut child, &req.payload).await?;
@@ -185,6 +258,8 @@ pub async fn run_sidecar(req: SidecarRequest) -> VbaResult<SidecarOutput> {
     tokio::select! {
         cancelled = cancel_fut => {
             if cancelled {
+                tree_guard.disarm();
+                kill_process_tree_async(child_pid).await;
                 let _ = child.start_kill();
                 let _ = child.wait().await;
                 return Err(VbaError::Cancelled);
@@ -194,6 +269,7 @@ pub async fn run_sidecar(req: SidecarRequest) -> VbaResult<SidecarOutput> {
         result = read_fut => {
             let (data, warnings) = result?;
             let status = child.wait().await?;
+            tree_guard.disarm();
             if !status.success() {
                 let code = status.code();
                 let tail = stderr_tail(&stderr_buf);

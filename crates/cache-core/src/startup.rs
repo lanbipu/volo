@@ -76,7 +76,7 @@ pub fn open_and_migrate_db(path: &Path) -> VoloResult<Db> {
     }
     let db = data::open(path)?;
     {
-        let mut conn = db.lock().unwrap();
+        let mut conn = data::lock_db(&db)?;
         data::schema::migrate(&mut conn)?;
     }
 

@@ -108,7 +108,7 @@ pub fn register(db: &Db, input: &EndpointInput) -> VoloResult<RegisterOutcome> {
     validate_role_lifecycle(&input.role, &input.lifecycle_mode)?;
     validate_data_dir(&input.data_dir)?;
 
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let tx = conn.unchecked_transaction()?;
 
     // Resolve self_id (if any) so the upstream check rejects self-loops on
@@ -197,7 +197,7 @@ pub fn update_deploy_config(
     )?;
     validate_data_dir(&patch.data_dir)?;
 
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let tx = conn.unchecked_transaction()?;
     let current = zen_endpoints::get_tx(&tx, endpoint_id)?.ok_or_else(|| {
         VoloError::InvalidInput(format!("zen endpoint {endpoint_id} does not exist"))
@@ -243,7 +243,7 @@ fn normalize_opt_path(p: &Option<String>) -> Option<String> {
 /// Existence check, dependents scan, and the delete all run in one
 /// transaction.
 pub fn unregister(db: &Db, endpoint_id: i64) -> VoloResult<()> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let tx = conn.unchecked_transaction()?;
 
     if zen_endpoints::get_tx(&tx, endpoint_id)?.is_none() {
@@ -293,7 +293,7 @@ pub fn change_role(
 ) -> VoloResult<()> {
     validate_role(new_role)?;
 
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let tx = conn.unchecked_transaction()?;
 
     let current = validate_change_role_tx(&tx, endpoint_id, new_role, new_upstream)?;
@@ -344,7 +344,7 @@ pub fn validate_change_role(
     new_upstream: Option<i64>,
 ) -> VoloResult<ZenEndpoint> {
     validate_role(new_role)?;
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     // The read-only path doesn't need a transaction (no writes), but
     // grabbing one keeps a consistent snapshot across the multi-query
     // checks below (mirrors `change_role`'s real-apply path).

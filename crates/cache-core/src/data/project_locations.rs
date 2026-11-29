@@ -62,7 +62,7 @@ pub struct ProjectLocation {
 /// scan for the same (project_id, machine_id) can't be silently clobbered by a
 /// read-then-write race (see git history for the two-step version this replaced).
 pub fn upsert(db: &Db, loc: &ProjectLocation) -> VoloResult<i64> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     conn.execute(
         "INSERT INTO project_locations (project_id, machine_id, abs_path, uproject_path, discovery_status, ue_version_major, ue_version_minor)
          VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -112,7 +112,7 @@ pub fn get_for_project_machine(
     project_id: i64,
     machine_id: i64,
 ) -> VoloResult<Option<ProjectLocation>> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let mut stmt = conn.prepare(
         "SELECT id, project_id, machine_id, abs_path, uproject_path, discovery_status, discovered_at, ue_version_major, ue_version_minor
          FROM project_locations WHERE project_id = ? AND machine_id = ?",
@@ -126,7 +126,7 @@ pub fn get_for_project_machine(
 }
 
 pub fn delete(db: &Db, location_id: i64) -> VoloResult<()> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     conn.execute(
         "DELETE FROM project_locations WHERE id = ?",
         params![location_id],
@@ -140,7 +140,7 @@ fn list_where(
     value: i64,
     order_column: &'static str,
 ) -> VoloResult<Vec<ProjectLocation>> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let sql = format!(
         "SELECT id, project_id, machine_id, abs_path, uproject_path, discovery_status, discovered_at, ue_version_major, ue_version_minor
          FROM project_locations WHERE {} = ? ORDER BY {}",

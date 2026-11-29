@@ -35,7 +35,7 @@ pub struct PsoProjectSettings {
 }
 
 pub fn get(db: &Db, project_id: i64) -> VoloResult<Option<PsoProjectSettings>> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let mut stmt = conn.prepare(
         "SELECT project_id, dc_cfg_source, dc_cfg_asset, dc_cfg_manual_path, extra_args,
                 offscreen, target_machine_ids, max_minutes, probe_interval_secs, map_path, dc_node, updated_at
@@ -51,7 +51,7 @@ pub fn get(db: &Db, project_id: i64) -> VoloResult<Option<PsoProjectSettings>> {
 
 pub fn upsert(db: &Db, input: &PsoProjectSettings) -> VoloResult<PsoProjectSettings> {
     {
-        let conn = db.lock().unwrap();
+        let conn = crate::data::lock_db(db)?;
         conn.execute(
             "INSERT INTO pso_project_settings (
                 project_id, dc_cfg_source, dc_cfg_asset, dc_cfg_manual_path, extra_args,

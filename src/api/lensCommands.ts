@@ -589,6 +589,7 @@ export function startCaptureStills(opts: {
   auto?: boolean;
   minMarkers?: number;
   previewPort?: number;
+  taskId?: string;
 }) {
   const args = [
     "capture", "stills",
@@ -605,7 +606,7 @@ export function startCaptureStills(opts: {
   if (opts.height) args.push("--height", String(opts.height));
   if (opts.fps) args.push("--fps", String(opts.fps));
   if (opts.transferFunction) args.push("--transfer-function", opts.transferFunction);
-  return spawnSidecarStreaming("vpcal", args);
+  return spawnSidecarStreaming("vpcal", args, opts.taskId);
 }
 
 export const stillsFinish = (taskId: string) =>

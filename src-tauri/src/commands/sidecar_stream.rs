@@ -17,7 +17,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
@@ -25,10 +25,11 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
-use tokio::sync::{mpsc, Mutex as TokioMutex};
+use tokio::sync::{mpsc, Mutex as TokioMutex, Notify};
 
 use volo_shared::error::{VoloError, VoloResult};
 
+use super::process_tree;
 use super::sidecars::{locate_by_name, sidecar_command};
 
 /// How long a cancelled task gets to exit after stdin is closed before we
@@ -78,6 +79,9 @@ pub enum SidecarStreamEvent {
 pub(crate) enum ControlMsg {
     WriteLine(String),
     Cancel,
+    /// Cancel with an explicit stdin-EOF grace window override (used by
+    /// `shutdown_all` so graceful escalation finishes within the app-exit budget).
+    CancelWithGrace(Duration),
 }
 
 /// Where `run_streaming_sidecar` emits events. Implemented by `TauriEventSink`
@@ -115,7 +119,9 @@ impl SidecarEventSink for TauriEventSink {
 /// synchronous generator artifacts are canonicalized into this allowlist.
 /// `read_image_as_data_url` then only serves paths present in this set.
 #[derive(Default)]
-pub struct ApprovedImagePaths(pub(crate) StdMutex<std::collections::HashSet<std::path::PathBuf>>);
+pub struct ApprovedImagePaths(
+    pub(crate) Arc<StdMutex<std::collections::HashSet<std::path::PathBuf>>>,
+);
 
 /// Preview/thumbnail extensions accepted by `read_image_as_data_url` allowlist.
 pub(crate) fn is_preview_image_ext(ext: &str) -> bool {
@@ -239,13 +245,57 @@ fn stderr_tail(buf: &Option<Arc<StdMutex<Vec<u8>>>>) -> String {
 /// arrive, service `control_rx` for stdin writes / cancellation, and emit a
 /// single terminal `Exit` event once the child is reaped. Takes no
 /// `AppHandle` so it is directly unit-testable.
+#[cfg(test)]
 pub(crate) async fn run_streaming_sidecar<S: SidecarEventSink>(
+    task_id: String,
+    cmd: Command,
+    sink: S,
+    control_rx: mpsc::UnboundedReceiver<ControlMsg>,
+    cancel_grace: Duration,
+) {
+    run_streaming_sidecar_with_pid(
+        task_id,
+        cmd,
+        sink,
+        control_rx,
+        cancel_grace,
+        Arc::new(AtomicU32::new(0)),
+    )
+    .await;
+}
+
+async fn run_streaming_sidecar_with_pid<S: SidecarEventSink>(
     task_id: String,
     mut cmd: Command,
     sink: S,
     mut control_rx: mpsc::UnboundedReceiver<ControlMsg>,
     cancel_grace: Duration,
+    pid_slot: Arc<AtomicU32>,
 ) {
+    // Drain any control messages that arrived between registry insertion and
+    // this task's first poll. If a Cancel already landed, emit the terminal
+    // cancelled Exit immediately and skip spawning a child that would race
+    // past shutdown.
+    let mut pre_spawn_writes: Vec<String> = Vec::new();
+    while let Ok(msg) = control_rx.try_recv() {
+        match msg {
+            ControlMsg::Cancel | ControlMsg::CancelWithGrace(_) => {
+                sink.emit(SidecarStreamEvent::Exit {
+                    task_id,
+                    exit_code: None,
+                    stderr_tail: String::new(),
+                    fatal: false,
+                    cancelled: true,
+                });
+                return;
+            }
+            ControlMsg::WriteLine(line) => pre_spawn_writes.push(line),
+        }
+    }
+
+    process_tree::configure_process_group(&mut cmd);
+    cmd.env("VOLO_EXIT_ON_STDIN_EOF", "1");
+
     let mut child = match cmd
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -266,7 +316,21 @@ pub(crate) async fn run_streaming_sidecar<S: SidecarEventSink>(
         }
     };
 
+    let child_pid = child.id();
+    if let Some(pid) = child_pid {
+        pid_slot.store(pid, Ordering::Release);
+    }
+    let mut tree_guard = process_tree::attach_child(&child);
+
     let mut stdin = child.stdin.take();
+    if let Some(s) = stdin.as_mut() {
+        for line in pre_spawn_writes {
+            if s.write_all(line.as_bytes()).await.is_ok() {
+                let _ = s.write_all(b"\n").await;
+                let _ = s.flush().await;
+            }
+        }
+    }
     let stdout = child.stdout.take().expect("stdout piped at spawn");
     let stderr_buf = spawn_stderr_drain(&mut child);
 
@@ -304,15 +368,22 @@ pub(crate) async fn run_streaming_sidecar<S: SidecarEventSink>(
                         }
                     }
                 }
-                Some(ControlMsg::Cancel) => {
+                Some(ControlMsg::Cancel) | Some(ControlMsg::CancelWithGrace(_)) => {
+                    let effective_grace = match msg {
+                        Some(ControlMsg::CancelWithGrace(g)) => g,
+                        _ => cancel_grace,
+                    };
                     cancelled = true;
                     // Graceful: drop stdin so the child sees EOF; escalate to
-                    // a hard kill only if it doesn't exit within the grace
-                    // window.
+                    // a full process-tree kill only if it doesn't exit within
+                    // the grace window.
                     stdin.take();
-                    break match tokio::time::timeout(cancel_grace, child.wait()).await {
+                    break match tokio::time::timeout(effective_grace, child.wait()).await {
                         Ok(status) => status.ok(),
                         Err(_elapsed) => {
+                            if !tree_guard.terminate_and_close() {
+                                process_tree::kill_process_tree_async(child_pid).await;
+                            }
                             let _ = child.start_kill();
                             child.wait().await.ok()
                         }
@@ -326,6 +397,9 @@ pub(crate) async fn run_streaming_sidecar<S: SidecarEventSink>(
             },
         }
     };
+
+    pid_slot.store(0, Ordering::Release);
+    drop(tree_guard);
 
     // Let the stdout reader observe EOF (guaranteed once the tracked child is
     // reaped, *unless* it forked a grandchild that inherited the stdout pipe
@@ -352,28 +426,63 @@ pub(crate) async fn run_streaming_sidecar<S: SidecarEventSink>(
     });
 }
 
-/// Global task table: `task_id` -> control-plane sender for the running
+struct TaskEntry {
+    program: String,
+    tx: mpsc::UnboundedSender<ControlMsg>,
+    pid: Arc<AtomicU32>,
+    completed: Arc<AtomicBool>,
+    done: Arc<Notify>,
+}
+
+/// Global task table: `task_id` -> control-plane entry for the running
 /// `run_streaming_sidecar` task. Managed as Tauri state; entries are removed
 /// once the task's terminal event has been emitted.
 #[derive(Default)]
 pub struct SidecarStreamRegistry {
-    tasks: TokioMutex<HashMap<String, (String, mpsc::UnboundedSender<ControlMsg>)>>,
+    tasks: TokioMutex<HashMap<String, TaskEntry>>,
 }
 
 impl SidecarStreamRegistry {
-    async fn insert(&self, task_id: String, program: String, tx: mpsc::UnboundedSender<ControlMsg>) {
-        self.tasks.lock().await.insert(task_id, (program, tx));
+    async fn try_insert(
+        &self,
+        task_id: String,
+        program: String,
+        tx: mpsc::UnboundedSender<ControlMsg>,
+        pid: Arc<AtomicU32>,
+        completed: Arc<AtomicBool>,
+        done: Arc<Notify>,
+    ) -> VoloResult<()> {
+        let mut guard = self.tasks.lock().await;
+        if guard.contains_key(&task_id) {
+            return Err(VoloError::InvalidInput(format!(
+                "sidecar task_id '{task_id}' is already active"
+            )));
+        }
+        guard.insert(
+            task_id,
+            TaskEntry {
+                program,
+                tx,
+                pid,
+                completed,
+                done,
+            },
+        );
+        Ok(())
     }
 
     async fn remove(&self, task_id: &str) {
-        self.tasks.lock().await.remove(task_id);
+        if let Some(entry) = self.tasks.lock().await.remove(task_id) {
+            entry.completed.store(true, Ordering::Release);
+            entry.done.notify_waiters();
+        }
     }
 
     /// Returns `true` iff a task with `task_id` was found and the message was
     /// handed to its control channel (task may still race an exit before it
     /// is processed — callers should treat `false` as "already gone").
     async fn send(&self, task_id: &str, msg: ControlMsg) -> bool {
-        let tx = self.tasks.lock().await.get(task_id).map(|(_, tx)| tx.clone());
+        let tx = self.tasks.lock().await.get(task_id).map(|e| e.tx.clone());
         match tx {
             Some(tx) => tx.send(msg).is_ok(),
             None => false,
@@ -391,12 +500,65 @@ impl SidecarStreamRegistry {
             .lock()
             .await
             .values()
-            .filter(|(p, _)| p == program)
-            .map(|(_, tx)| tx.clone())
+            .filter(|e| e.program == program)
+            .map(|e| e.tx.clone())
             .collect();
         txs.into_iter()
             .filter(|tx| tx.send(ControlMsg::Cancel).is_ok())
             .count() as u32
+    }
+
+    /// App-exit sweep: send `CancelWithGrace` (bounded below `grace`) to every
+    /// running streaming task, wait up to `grace` for graceful stdin-EOF exit
+    /// and internal escalation, then force-kill any remaining process trees so
+    /// no sidecar survives host shutdown.
+    pub async fn shutdown_all(&self, grace: Duration) -> u32 {
+        let snapshot: Vec<(
+            Arc<AtomicU32>,
+            Arc<AtomicBool>,
+            Arc<Notify>,
+            mpsc::UnboundedSender<ControlMsg>,
+        )> = {
+            let guard = self.tasks.lock().await;
+            guard
+                .values()
+                .map(|e| (e.pid.clone(), e.completed.clone(), e.done.clone(), e.tx.clone()))
+                .collect()
+        };
+        if snapshot.is_empty() {
+            return 0;
+        }
+        // Give each task half the outer budget for stdin-EOF graceful exit so
+        // its own Job Object / killpg escalation can finish before our outer
+        // timeout fires.
+        let inner_grace = (grace / 2).max(Duration::from_millis(200)).min(grace);
+        let mut notified = Vec::with_capacity(snapshot.len());
+        let mut count = 0u32;
+        for (pid, completed, done, tx) in snapshot {
+            let wait_fut = done.notified_owned();
+            if tx.send(ControlMsg::CancelWithGrace(inner_grace)).is_ok() {
+                count += 1;
+            }
+            notified.push((pid, completed, wait_fut));
+        }
+        let deadline = tokio::time::Instant::now() + grace;
+        for (pid, completed, wait_fut) in notified {
+            if completed.load(Ordering::Acquire) {
+                continue;
+            }
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero()
+                || tokio::time::timeout(remaining, wait_fut).await.is_err()
+            {
+                if !completed.load(Ordering::Acquire) {
+                    let live_pid = pid.load(Ordering::Acquire);
+                    if live_pid > 0 {
+                        process_tree::kill_process_tree_async(Some(live_pid)).await;
+                    }
+                }
+            }
+        }
+        count
     }
 }
 
@@ -411,6 +573,26 @@ fn generate_task_id() -> String {
     format!("sst-{millis}-{seq}")
 }
 
+/// Validate a caller-supplied `task_id` before using it as a Tauri event
+/// channel suffix (`sidecar://<task_id>`). Allows 1..=64 ASCII `[A-Za-z0-9_-]`.
+pub(crate) fn validate_task_id(raw: &str) -> VoloResult<String> {
+    if raw.is_empty() || raw.len() > 64 {
+        return Err(VoloError::InvalidInput(format!(
+            "task_id length must be 1..=64, got {}",
+            raw.len()
+        )));
+    }
+    if !raw
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return Err(VoloError::InvalidInput(format!(
+            "task_id '{raw}' contains invalid characters (allowed: [A-Za-z0-9_-])"
+        )));
+    }
+    Ok(raw.to_string())
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct SpawnStreamingResponse {
     pub task_id: String,
@@ -420,19 +602,39 @@ pub struct SpawnStreamingResponse {
 /// Spawn a long-running sidecar (`vpcal` / `tracksim` — same binary
 /// resolution as `sidecars::spawn_sidecar`) and stream its stdout as
 /// `SidecarStreamEvent`s on the Tauri event channel `sidecar://<task_id>`.
+///
+/// Callers may pre-supply `task_id` so they can register their Tauri event
+/// listener *before* invoking this command (eliminating the fast-exit race
+/// where stdout/exit events fire before `listen()` resolves).
 #[tauri::command]
 pub async fn spawn_sidecar_streaming(
     app: AppHandle,
     registry: State<'_, SidecarStreamRegistry>,
     name: String,
     args: Vec<String>,
+    task_id: Option<String>,
 ) -> VoloResult<SpawnStreamingResponse> {
     let exe = locate_by_name(&name)?;
-    let task_id = generate_task_id();
+    let task_id = match task_id {
+        Some(custom) => validate_task_id(&custom)?,
+        None => generate_task_id(),
+    };
     let channel = format!("sidecar://{task_id}");
 
     let (control_tx, control_rx) = mpsc::unbounded_channel();
-    registry.insert(task_id.clone(), name.clone(), control_tx).await;
+    let pid_slot = Arc::new(AtomicU32::new(0));
+    let completed = Arc::new(AtomicBool::new(false));
+    let done_notify = Arc::new(Notify::new());
+    registry
+        .try_insert(
+            task_id.clone(),
+            name.clone(),
+            control_tx,
+            pid_slot.clone(),
+            completed,
+            done_notify,
+        )
+        .await?;
 
     let mut cmd = Command::from(sidecar_command(exe));
     cmd.args(&args);
@@ -443,12 +645,13 @@ pub async fn spawn_sidecar_streaming(
     };
     let task_id_for_task = task_id.clone();
     tokio::spawn(async move {
-        run_streaming_sidecar(
+        run_streaming_sidecar_with_pid(
             task_id_for_task.clone(),
             cmd,
             sink,
             control_rx,
             DEFAULT_CANCEL_GRACE,
+            pid_slot,
         )
         .await;
         app.state::<SidecarStreamRegistry>()
@@ -719,5 +922,138 @@ mod tests {
             }
             other => panic!("expected Exit, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn validate_task_id_enforces_charset_and_length() {
+        assert_eq!(
+            validate_task_id("550e8400-e29b-41d4-a716-446655440000").unwrap(),
+            "550e8400-e29b-41d4-a716-446655440000"
+        );
+        assert_eq!(validate_task_id("sst_123-abc").unwrap(), "sst_123-abc");
+        assert!(validate_task_id("").is_err());
+        assert!(validate_task_id(&"a".repeat(65)).is_err());
+        assert!(validate_task_id("bad/path").is_err());
+        assert!(validate_task_id("bad:colon").is_err());
+        assert!(validate_task_id("bad space").is_err());
+    }
+
+    #[tokio::test]
+    async fn registry_rejects_duplicate_active_task_id() {
+        let reg = SidecarStreamRegistry::default();
+        let (tx1, _rx1) = mpsc::unbounded_channel();
+        let (tx2, _rx2) = mpsc::unbounded_channel();
+        reg.try_insert(
+            "dup-1".into(),
+            "vpcal".into(),
+            tx1,
+            Arc::new(AtomicU32::new(0)),
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(Notify::new()),
+        )
+        .await
+        .unwrap();
+        let err = reg
+            .try_insert(
+                "dup-1".into(),
+                "vpcal".into(),
+                tx2,
+                Arc::new(AtomicU32::new(0)),
+                Arc::new(AtomicBool::new(false)),
+                Arc::new(Notify::new()),
+            )
+            .await
+            .expect_err("duplicate active task_id must fail");
+        assert!(matches!(err, VoloError::InvalidInput(_)));
+        reg.remove("dup-1").await;
+        // Reusable once removed.
+        let (tx3, _rx3) = mpsc::unbounded_channel();
+        reg.try_insert(
+            "dup-1".into(),
+            "vpcal".into(),
+            tx3,
+            Arc::new(AtomicU32::new(0)),
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(Notify::new()),
+        )
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn pre_spawn_cancel_emits_cancelled_exit_without_spawning() {
+        // Use a non-existent executable: if spawn were called it would emit fatal=true;
+        // pre-spawn cancel must short-circuit and emit cancelled=true, fatal=false.
+        let cmd = Command::new("volo-must-never-spawn-when-pre-cancelled");
+        let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+        let (control_tx, control_rx) = mpsc::unbounded_channel();
+        control_tx.send(ControlMsg::Cancel).unwrap();
+
+        run_streaming_sidecar(
+            "t-precancel".into(),
+            cmd,
+            ChannelSink(event_tx),
+            control_rx,
+            Duration::from_secs(3),
+        )
+        .await;
+
+        let events = drain(&mut event_rx).await;
+        assert_eq!(events.len(), 1);
+        match &events[0] {
+            SidecarStreamEvent::Exit {
+                fatal, cancelled, ..
+            } => {
+                assert!(!fatal);
+                assert!(cancelled);
+            }
+            other => panic!("expected cancelled Exit, got {other:?}"),
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn cancel_kills_grandchild_in_process_group() {
+        extern "C" {
+            fn kill(pid: i32, sig: i32) -> i32;
+        }
+        // Spawn a subshell that forks a background `sleep 30`, prints the
+        // grandchild PID, and waits. Without process-group kill (`killpg`),
+        // cancelling would orphan the grandchild `sleep 30`.
+        let cmd = sh_command("sleep 30 & echo $!; wait");
+        let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+        let (control_tx, control_rx) = mpsc::unbounded_channel();
+
+        let task = tokio::spawn(run_streaming_sidecar(
+            "t-pgid".into(),
+            cmd,
+            ChannelSink(event_tx),
+            control_rx,
+            Duration::from_millis(200),
+        ));
+
+        let first = tokio::time::timeout(Duration::from_secs(3), event_rx.recv())
+            .await
+            .expect("grandchild pid line should arrive")
+            .expect("channel open");
+        let grandchild_pid: i32 = match first {
+            SidecarStreamEvent::Line { raw, .. } => raw.trim().parse().expect("numeric pid"),
+            other => panic!("expected Line with grandchild pid, got {other:?}"),
+        };
+        assert_eq!(unsafe { kill(grandchild_pid, 0) }, 0, "grandchild should be alive");
+
+        control_tx.send(ControlMsg::Cancel).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), task)
+            .await
+            .expect("cancel must finish promptly")
+            .unwrap();
+
+        // Give the OS a brief moment to reap the killed grandchild.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_ne!(
+            unsafe { kill(grandchild_pid, 0) },
+            0,
+            "grandchild {grandchild_pid} must be terminated with the process group"
+        );
     }
 }

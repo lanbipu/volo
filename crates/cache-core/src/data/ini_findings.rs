@@ -37,7 +37,7 @@ pub struct SeverityCounts {
 }
 
 pub fn insert(db: &Db, f: &IniFinding) -> VoloResult<i64> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     conn.execute(
         "INSERT INTO ini_findings (
             scan_run_id, machine_id, rule_id, severity, category, file_path,
@@ -89,7 +89,7 @@ fn row_to_ini_finding(row: &rusqlite::Row) -> rusqlite::Result<IniFinding> {
 }
 
 pub fn find_by_id(db: &Db, id: i64) -> VoloResult<Option<IniFinding>> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let mut stmt = conn.prepare(
         "SELECT id, scan_run_id, machine_id, rule_id, severity, category, file_path,
                 section, key_name, line_number, snippet_before, snippet_after,
@@ -106,7 +106,7 @@ pub fn find_by_id(db: &Db, id: i64) -> VoloResult<Option<IniFinding>> {
 }
 
 pub fn list_for_run(db: &Db, scan_run_id: i64) -> VoloResult<Vec<IniFinding>> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let mut stmt = conn.prepare(
         "SELECT id, scan_run_id, machine_id, rule_id, severity, category, file_path,
                 section, key_name, line_number, snippet_before, snippet_after,
@@ -125,7 +125,7 @@ pub fn list_for_run(db: &Db, scan_run_id: i64) -> VoloResult<Vec<IniFinding>> {
 }
 
 pub fn mark_fixed(db: &Db, id: i64) -> VoloResult<()> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     conn.execute(
         "UPDATE ini_findings SET fixed_at = CURRENT_TIMESTAMP WHERE id = ?",
         params![id],
@@ -134,7 +134,7 @@ pub fn mark_fixed(db: &Db, id: i64) -> VoloResult<()> {
 }
 
 pub fn mark_skipped(db: &Db, id: i64) -> VoloResult<()> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     conn.execute(
         "UPDATE ini_findings SET skipped_at = CURRENT_TIMESTAMP WHERE id = ?",
         params![id],
@@ -147,7 +147,7 @@ pub fn count_by_severity_for_machine(
     scan_run_id: i64,
     machine_id: i64,
 ) -> VoloResult<SeverityCounts> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let mut stmt = conn.prepare(
         "SELECT severity, COUNT(*)
          FROM ini_findings

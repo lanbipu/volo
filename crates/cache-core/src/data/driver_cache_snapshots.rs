@@ -46,7 +46,7 @@ pub struct DriverCacheSnapshot {
 }
 
 pub fn insert(db: &Db, input: &DriverCacheSnapshotInput) -> VoloResult<DriverCacheSnapshot> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     conn.execute(
         "INSERT INTO driver_cache_snapshots
          (machine_id, gpu_model, gpu_driver_version, interactive_user, node_last_boot_time,
@@ -84,7 +84,7 @@ pub fn insert(db: &Db, input: &DriverCacheSnapshotInput) -> VoloResult<DriverCac
 }
 
 pub fn latest_for_machine(db: &Db, machine_id: i64) -> VoloResult<Option<DriverCacheSnapshot>> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let mut stmt = conn.prepare(
         "SELECT id, machine_id, gpu_model, gpu_driver_version, interactive_user,
                 node_last_boot_time,
@@ -113,7 +113,7 @@ pub fn latest_at_or_before(
     machine_id: i64,
     timestamp: &str,
 ) -> VoloResult<Option<DriverCacheSnapshot>> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let mut stmt = conn.prepare(
         "SELECT id, machine_id, gpu_model, gpu_driver_version, interactive_user,
                 node_last_boot_time,

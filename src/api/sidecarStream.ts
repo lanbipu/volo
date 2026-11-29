@@ -53,8 +53,41 @@ export interface SidecarOutput {
 export const spawnSidecar = (name: string, args: string[]) =>
   call<SidecarOutput>("spawn_sidecar", { name, args });
 
-export const spawnSidecarStreaming = (name: string, args: string[]) =>
-  call<SpawnStreamingResponse>("spawn_sidecar_streaming", { name, args });
+let clientTaskSeq = 0;
+
+/** Generate a valid client-side task_id matching Rust `validate_task_id`
+ *  (`[A-Za-z0-9_-]{1,64}`) so callers can subscribe BEFORE spawning. */
+export function generateClientTaskId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `sstc-${Date.now()}-${++clientTaskSeq}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+export const spawnSidecarStreaming = (name: string, args: string[], taskId?: string) =>
+  call<SpawnStreamingResponse>(
+    "spawn_sidecar_streaming",
+    taskId ? { name, args, taskId } : { name, args },
+  );
+
+/** Race-free streaming start: subscribe to `sidecar://<taskId>` BEFORE
+ *  spawning so fast stdout/exit events can never race past the listener.
+ *  Cleans up the listener automatically if `spawn_sidecar_streaming` rejects. */
+export async function startSidecarStreaming(
+  name: string,
+  args: string[],
+  onEvent: (event: SidecarStreamEvent) => void,
+  taskId: string = generateClientTaskId(),
+): Promise<{ taskId: string; channel: string; unlisten: UnlistenFn }> {
+  const unlisten = await listenSidecarStream(taskId, onEvent);
+  try {
+    const res = await spawnSidecarStreaming(name, args, taskId);
+    return { taskId: res.task_id, channel: res.channel, unlisten };
+  } catch (err) {
+    unlisten();
+    throw err;
+  }
+}
 
 /** Returns false when task_id is unknown (task already exited). */
 export const sidecarStdinWrite = (taskId: string, line: string) =>

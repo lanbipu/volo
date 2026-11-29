@@ -17,7 +17,7 @@ pub struct ScanRun {
 }
 
 pub fn insert(db: &Db, scan_type: &str, machine_ids: &[i64]) -> VoloResult<i64> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let machine_ids_json = serde_json::to_string(machine_ids)
         .map_err(|e| VoloError::OperationFailed(e.to_string()))?;
     conn.execute(
@@ -28,7 +28,7 @@ pub fn insert(db: &Db, scan_type: &str, machine_ids: &[i64]) -> VoloResult<i64> 
 }
 
 pub fn finish(db: &Db, id: i64, summary: &JsonValue) -> VoloResult<()> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let summary_json = serde_json::to_string(summary)
         .map_err(|e| VoloError::OperationFailed(e.to_string()))?;
     conn.execute(
@@ -39,7 +39,7 @@ pub fn finish(db: &Db, id: i64, summary: &JsonValue) -> VoloResult<()> {
 }
 
 pub fn find_by_id(db: &Db, id: i64) -> VoloResult<Option<ScanRun>> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let mut stmt = conn.prepare(
         "SELECT id, scan_type, started_at, finished_at, machine_ids_json, summary_json
          FROM scan_runs WHERE id = ?",
@@ -56,7 +56,7 @@ pub fn list_recent_types(db: &Db, scan_types: &[&str], limit: i64) -> VoloResult
     if scan_types.is_empty() {
         return Ok(Vec::new());
     }
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let placeholders = vec!["?"; scan_types.len()].join(",");
     let sql = format!(
         "SELECT id, scan_type, started_at, finished_at, machine_ids_json, summary_json
@@ -78,7 +78,7 @@ pub fn list_recent_types(db: &Db, scan_types: &[&str], limit: i64) -> VoloResult
 }
 
 pub fn list_recent(db: &Db, scan_type: &str, limit: i64) -> VoloResult<Vec<ScanRun>> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let mut stmt = conn.prepare(
         "SELECT id, scan_type, started_at, finished_at, machine_ids_json, summary_json
          FROM scan_runs WHERE scan_type = ? ORDER BY started_at DESC LIMIT ?",

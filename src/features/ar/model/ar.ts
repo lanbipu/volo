@@ -11,7 +11,7 @@ import { listArRuns, readArRun, readMarkerMap, type ArRunSummary } from "@/api/c
 import { isTauri } from "@/api/invoke";
 import { readImageAsDataUrl } from "@/api/lensCommands";
 import { lensWorkspacePaths } from "@/api/lensWorkspace";
-import { cancelSidecarTask, listenSidecarStream, spawnSidecarStreaming } from "@/api/sidecarStream";
+import { cancelSidecarTask, startSidecarStreaming } from "@/api/sidecarStream";
 import { persistOptions } from "@/lib/persist";
 
 export type { ArRunSummary };
@@ -324,34 +324,38 @@ interface Envelope {
 
 /** 跑一条 vpcal 命令（--output json），等它退出，返回最后一个 envelope 的 data。 */
 export async function runVpcal<T>(args: string[], onTask?: (taskId: string) => void): Promise<T> {
-  const { task_id } = await spawnSidecarStreaming("vpcal", [...args, "--output", "json"]);
-  onTask?.(task_id);
   return new Promise<T>((resolve, reject) => {
     let env: Envelope | null = null;
     let off: (() => void) | null = null;
     let done = false;
-    void listenSidecarStream(task_id, (ev) => {
+    void startSidecarStreaming("vpcal", [...args, "--output", "json"], (ev) => {
       if (ev.kind === "line") {
         const p = ev.parsed as Envelope | undefined;
         if (p && typeof p === "object" && (p.status === "ok" || p.status === "error")) env = p;
         return;
       }
       done = true;
-      off?.();
+      const u = off;
+      off = null;
+      u?.();
       if (ev.cancelled) return reject(new VpcalError("已取消", null));
       if (env?.status === "ok") return resolve((env.data ?? {}) as T);
       const msg = env?.error?.message || ev.stderr_tail.trim().split("\n").pop() || `vpcal 异常退出（exit ${ev.exit_code}）`;
       reject(new VpcalError(msg, ev.exit_code));
     })
-      .then((u) => {
-        if (done) u();
-        else off = u;
+      .then(({ taskId, unlisten }) => {
+        if (done) {
+          unlisten();
+          return;
+        }
+        off = unlisten;
+        onTask?.(taskId);
       })
       .catch((e: unknown) => {
-        /* 订阅不上就收不到退出事件：停掉进程并报错，免得调用方一直等。 */
-        done = true;
-        void cancelSidecarTask(task_id).catch(() => undefined);
-        reject(new VpcalError(`订阅 vpcal 输出失败：${e instanceof Error ? e.message : String(e)}`, null));
+        if (!done) {
+          done = true;
+          reject(new VpcalError(`启动或订阅 vpcal 失败：${e instanceof Error ? e.message : String(e)}`, null));
+        }
       });
   });
 }

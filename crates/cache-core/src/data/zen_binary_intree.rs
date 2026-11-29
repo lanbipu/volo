@@ -16,7 +16,7 @@ pub struct ZenBinaryIntree {
 }
 
 pub fn upsert(db: &Db, row: &ZenBinaryIntree) -> VoloResult<()> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     conn.execute(
         "INSERT INTO zen_binary_intree (
             ue_version_major, ue_version_minor, binary_kind,
@@ -39,7 +39,7 @@ pub fn upsert(db: &Db, row: &ZenBinaryIntree) -> VoloResult<()> {
 }
 
 pub fn list(db: &Db) -> VoloResult<Vec<ZenBinaryIntree>> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let mut stmt = conn.prepare(
         "SELECT ue_version_major, ue_version_minor, binary_kind,
                 build_version, sha256, last_seen_at
@@ -60,7 +60,7 @@ pub fn find(
     ue_minor: i64,
     binary_kind: &str,
 ) -> VoloResult<Option<ZenBinaryIntree>> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let mut stmt = conn.prepare(
         "SELECT ue_version_major, ue_version_minor, binary_kind,
                 build_version, sha256, last_seen_at
@@ -81,7 +81,7 @@ pub fn delete(
     ue_minor: i64,
     binary_kind: &str,
 ) -> VoloResult<()> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     conn.execute(
         "DELETE FROM zen_binary_intree
          WHERE ue_version_major = ? AND ue_version_minor = ? AND binary_kind = ?",

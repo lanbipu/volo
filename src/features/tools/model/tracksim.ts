@@ -4,7 +4,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { readTracksimTrack, writeTracksimConfig } from "@/api/commands";
-import { cancelSidecarTask, listenSidecarStream, spawnSidecarStreaming } from "@/api/sidecarStream";
+import { cancelSidecarTask, generateClientTaskId, startSidecarStreaming } from "@/api/sidecarStream";
 import { persistOptions } from "@/lib/persist";
 
 export type TrackSource = "track" | "fbx" | "controller";
@@ -149,92 +149,135 @@ function configFor(s: TracksimSettings): Record<string, unknown> {
 
 export const targetLabel = (s: TracksimSettings) => (s.transport === "serial" ? `串口 ${s.serial}` : `${s.ip}:${s.port}`);
 
+let tracksimGen = 0;
+let stopRequestedGen = 0;
+let tracksimUnlisten: (() => void) | null = null;
+
 export async function startTracksim(s: TracksimSettings) {
   const problem = settingsProblem(s);
   if (problem) throw new Error(problem);
-  useTracksim.setState({ phase: "starting", run: { ...s }, startedAt: Date.now(), pose: null, packets: 0, warnings: 0, trail: [], reason: null, error: null, lines: [], rate: null });
+  const gen = ++tracksimGen;
+  const prevTask = useTracksim.getState().taskId;
+  tracksimUnlisten?.();
+  tracksimUnlisten = null;
+  useTracksim.setState({ phase: "starting", taskId: null, run: { ...s }, startedAt: Date.now(), pose: null, packets: 0, warnings: 0, trail: [], reason: null, error: null, lines: [], rate: null });
+  if (prevTask) {
+    await cancelSidecarTask(prevTask);
+    if (gen !== tracksimGen) return;
+  }
   try {
     const cfg = await writeTracksimConfig(configFor(s));
+    if (gen !== tracksimGen) return;
     const args = ["run", "--config", cfg, "--source", s.source, "--protocol", s.protocol, "-o", "ndjson"];
     if (s.source !== "controller") args.push(s.file.trim());
     if (s.source === "fbx" && s.camera.trim()) args.push("--camera", s.camera.trim());
     if (Number(s.rate) > 0) args.push("--rate", String(Number(s.rate)));
     if (s.loop && s.source !== "controller") args.push("--loop");
-    const { task_id } = await spawnSidecarStreaming("tracksim", args);
-    useTracksim.setState({ taskId: task_id });
+    const taskId = generateClientTaskId();
+    useTracksim.setState({ taskId });
     logTrack("running", `开始发送 ${PROTOCOL_LABEL[s.protocol]} → ${targetLabel(s)}`);
     let off: (() => void) | null = null;
     let exited = false;
     let lastFlush = 0;
     let pending: Partial<RunState> | null = null;
     const flush = () => {
-      if (pending) useTracksim.setState(pending);
+      if (pending && gen === tracksimGen) useTracksim.setState(pending);
       pending = null;
     };
-    void listenSidecarStream(task_id, (ev) => {
-      if (ev.kind === "line") {
-        const p = ev.parsed as Record<string, unknown> | undefined;
-        if (!p || typeof p !== "object") {
-          useTracksim.setState((st) => ({ lines: [...st.lines, ev.raw].slice(-500) }));
+    const { unlisten } = await startSidecarStreaming(
+      "tracksim",
+      args,
+      (ev) => {
+        if (gen !== tracksimGen || useTracksim.getState().taskId !== taskId) return;
+        if (ev.kind === "line") {
+          const p = ev.parsed as Record<string, unknown> | undefined;
+          if (!p || typeof p !== "object") {
+            useTracksim.setState((st) => ({ lines: [...st.lines, ev.raw].slice(-500) }));
+            return;
+          }
+          if (p.type === "start") {
+            useTracksim.setState({ phase: "running", rate: typeof p.rate === "number" ? p.rate : null });
+          } else if (p.type === "progress") {
+            const pose = p.pose as Pose;
+            const st = useTracksim.getState();
+            const curTrail = pending?.trail ?? st.trail;
+            const last = curTrail[curTrail.length - 1];
+            const pt: [number, number, number] = [pose.x, pose.y, pose.z];
+            const moved = !last || Math.hypot(pt[0] - last[0], pt[1] - last[1], pt[2] - last[2]) > 0.01;
+            pending = { pose, packets: Number(p.packets_sent) || 0, trail: moved ? [...curTrail, pt].slice(-4000) : curTrail };
+            const now = performance.now();
+            if (now - lastFlush > 66) {
+              lastFlush = now;
+              flush();
+            }
+          } else if (p.type === "warning") {
+            useTracksim.setState((st) => ({ warnings: st.warnings + 1, lines: [...st.lines, `warning: ${String(p.message)}`].slice(-500) }));
+            logTrack("failed", `发送失败：${String(p.message)}`);
+          } else if (p.type === "result") {
+            flush();
+            if (p.status === "error") {
+              const err = (p.error as { message?: string } | undefined)?.message ?? "tracksim 出错";
+              useTracksim.setState({ error: err });
+            } else useTracksim.setState({ reason: typeof p.reason === "string" ? p.reason : null, packets: Number(p.total_packets) || useTracksim.getState().packets });
+          }
+          if (p.type !== "progress") useTracksim.setState((st) => ({ lines: [...st.lines, ev.raw].slice(-500) }));
           return;
         }
-        if (p.type === "start") {
-          useTracksim.setState({ phase: "running", rate: typeof p.rate === "number" ? p.rate : null });
-        } else if (p.type === "progress") {
-          const pose = p.pose as Pose;
-          const st = useTracksim.getState();
-          const last = st.trail[st.trail.length - 1];
-          const pt: [number, number, number] = [pose.x, pose.y, pose.z];
-          const moved = !last || Math.hypot(pt[0] - last[0], pt[1] - last[1], pt[2] - last[2]) > 0.01;
-          pending = { pose, packets: Number(p.packets_sent) || 0, trail: moved ? [...(pending?.trail ?? st.trail), pt].slice(-4000) : (pending?.trail ?? st.trail) };
-          const now = performance.now();
-          if (now - lastFlush > 66) {
-            lastFlush = now;
-            flush();
-          }
-        } else if (p.type === "warning") {
-          useTracksim.setState((st) => ({ warnings: st.warnings + 1, lines: [...st.lines, `warning: ${String(p.message)}`].slice(-500) }));
-          logTrack("failed", `发送失败：${String(p.message)}`);
-        } else if (p.type === "result") {
-          flush();
-          if (p.status === "error") {
-            const err = (p.error as { message?: string } | undefined)?.message ?? "tracksim 出错";
-            useTracksim.setState({ error: err });
-          } else useTracksim.setState({ reason: typeof p.reason === "string" ? p.reason : null, packets: Number(p.total_packets) || useTracksim.getState().packets });
+        exited = true;
+        const u = off;
+        off = null;
+        if (tracksimUnlisten === u) tracksimUnlisten = null;
+        u?.();
+        flush();
+        const st = useTracksim.getState();
+        if (ev.cancelled) {
+          useTracksim.setState({ phase: "done", taskId: null, reason: "stopped" });
+          logTrack("info", `已停止，共发 ${st.packets} 包`);
+        } else if (ev.exit_code === 0 && !st.error) {
+          useTracksim.setState({ phase: "done", taskId: null });
+          logTrack("success", `播完，共发 ${st.packets} 包`);
+        } else {
+          const msg = st.error ?? (ev.stderr_tail.trim().split("\n").pop() || `tracksim 异常退出（exit ${ev.exit_code}）`);
+          useTracksim.setState({ phase: "failed", taskId: null, error: msg });
+          logTrack("failed", msg);
         }
-        if (p.type !== "progress") useTracksim.setState((st) => ({ lines: [...st.lines, ev.raw].slice(-500) }));
-        return;
+      },
+      taskId,
+    );
+    if (gen !== tracksimGen) {
+      unlisten();
+      if (!exited) void cancelSidecarTask(taskId);
+      return;
+    }
+    if (exited) unlisten();
+    else {
+      off = unlisten;
+      tracksimUnlisten = unlisten;
+      if (stopRequestedGen === gen) {
+        void cancelSidecarTask(taskId);
       }
-      exited = true;
-      off?.();
-      flush();
-      const st = useTracksim.getState();
-      if (ev.cancelled) {
-        useTracksim.setState({ phase: "done", taskId: null, reason: "stopped" });
-        logTrack("info", `已停止，共发 ${st.packets} 包`);
-      } else if (ev.exit_code === 0 && !st.error) {
-        useTracksim.setState({ phase: "done", taskId: null });
-        logTrack("success", `播完，共发 ${st.packets} 包`);
-      } else {
-        const msg = st.error ?? (ev.stderr_tail.trim().split("\n").pop() || `tracksim 异常退出（exit ${ev.exit_code}）`);
-        useTracksim.setState({ phase: "failed", taskId: null, error: msg });
-        logTrack("failed", msg);
-      }
-    }).then((u) => {
-      if (exited) u();
-      else off = u;
-    });
+    }
   } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    useTracksim.setState({ phase: "failed", error: msg, taskId: null });
-    logTrack("failed", msg);
+    if (gen === tracksimGen) {
+      const msg = e instanceof Error ? e.message : String(e);
+      useTracksim.setState({ phase: "failed", error: msg, taskId: null });
+      logTrack("failed", msg);
+    }
     throw e;
   }
 }
 
 export async function stopTracksim() {
-  const id = useTracksim.getState().taskId;
-  if (id) await cancelSidecarTask(id);
+  const st = useTracksim.getState();
+  const id = st.taskId;
+  if (id) {
+    stopRequestedGen = tracksimGen;
+    await cancelSidecarTask(id);
+  } else if (isLive(st.phase)) {
+    ++tracksimGen;
+    useTracksim.setState({ phase: "done", taskId: null, reason: "stopped" });
+    logTrack("info", "已停止，共发 0 包");
+  }
 }
 
 /* ------------------------------ 轨迹预览 ------------------------------ */

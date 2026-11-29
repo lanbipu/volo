@@ -34,6 +34,7 @@ pub mod mesh_total_station;
 pub mod mesh_visual;
 // live-capture plan Phase 3a: pattern player window (C1.3 playback host).
 pub mod player;
+pub mod process_tree;
 pub mod projects;
 pub mod pso;
 pub mod shares;

@@ -25,7 +25,7 @@ pub struct ZenBinaryExpected {
 /// (zen_build_version, binary_kind), this is a no-op and returns
 /// `Ok(false)`. Returns `Ok(true)` when a new baseline row is recorded.
 pub fn insert_baseline(db: &Db, row: &ZenBinaryExpected) -> VoloResult<bool> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let changed = conn.execute(
         "INSERT INTO zen_binary_expected (zen_build_version, binary_kind, sha256, locked_by)
          VALUES (?, ?, ?, ?)
@@ -43,7 +43,7 @@ pub fn set_sha256(
     binary_kind: &str,
     sha256: &str,
 ) -> VoloResult<()> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     conn.execute(
         "UPDATE zen_binary_expected
          SET sha256 = ?
@@ -62,7 +62,7 @@ pub fn lock(
     binary_kind: &str,
     locked_by: &str,
 ) -> VoloResult<()> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     conn.execute(
         "UPDATE zen_binary_expected
          SET locked_by = ?
@@ -74,7 +74,7 @@ pub fn lock(
 
 /// Clears the lock marker. `sha256` is untouched.
 pub fn unlock(db: &Db, zen_build_version: &str, binary_kind: &str) -> VoloResult<()> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     conn.execute(
         "UPDATE zen_binary_expected
          SET locked_by = NULL
@@ -85,7 +85,7 @@ pub fn unlock(db: &Db, zen_build_version: &str, binary_kind: &str) -> VoloResult
 }
 
 pub fn list(db: &Db) -> VoloResult<Vec<ZenBinaryExpected>> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let mut stmt = conn.prepare(
         "SELECT zen_build_version, binary_kind, sha256, locked_by, first_seen_at
          FROM zen_binary_expected
@@ -104,7 +104,7 @@ pub fn find(
     zen_build_version: &str,
     binary_kind: &str,
 ) -> VoloResult<Option<ZenBinaryExpected>> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let mut stmt = conn.prepare(
         "SELECT zen_build_version, binary_kind, sha256, locked_by, first_seen_at
          FROM zen_binary_expected
@@ -119,7 +119,7 @@ pub fn find(
 }
 
 pub fn delete(db: &Db, zen_build_version: &str, binary_kind: &str) -> VoloResult<()> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     conn.execute(
         "DELETE FROM zen_binary_expected
          WHERE zen_build_version = ? AND binary_kind = ?",

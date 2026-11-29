@@ -82,7 +82,7 @@ pub fn insert_started(
     dc_node: Option<&str>,
     traversal: bool,
 ) -> VoloResult<i64> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     conn.execute(
         "INSERT INTO pso_warmup_runs
          (project_id, machine_id, resolution_w, resolution_h, max_minutes, mode, dc_node, traversal, status)
@@ -103,7 +103,7 @@ pub fn insert_started(
 
 /// 遍历收敛结论（预跑段结束后写入；未启用遍历的 run 保持 NULL）。
 pub fn record_convergence(db: &Db, run_id: i64, converged: bool) -> VoloResult<()> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     conn.execute(
         "UPDATE pso_warmup_runs SET converged = ? WHERE id = ?",
         rusqlite::params![converged as i64, run_id],
@@ -120,7 +120,7 @@ pub fn finish(
     duration_secs: i64,
     driver_cache_growth_bytes: Option<i64>,
 ) -> VoloResult<()> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     conn.execute(
         "UPDATE pso_warmup_runs
          SET status = ?, hitch_count = ?, error_message = ?, duration_secs = ?,
@@ -146,7 +146,7 @@ pub fn record_verify_phase(
     verify_hitch_count: i64,
     verify_duration_secs: i64,
 ) -> VoloResult<()> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     conn.execute(
         "UPDATE pso_warmup_runs
          SET verify_hitch_count = ?, verify_duration_secs = ?
@@ -161,7 +161,7 @@ pub fn record_verify_phase(
 /// (app quit / crash / reboot) — mark them err so they never read as in-flight
 /// forever. Called from the list paths (UI command + CLI) before querying.
 pub fn reap_overdue(db: &Db) -> VoloResult<usize> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let changed = conn.execute(
         "UPDATE pso_warmup_runs
          SET status = 'err',
@@ -178,7 +178,7 @@ pub fn list_by_project(
     project_id: i64,
     machine_id: Option<i64>,
 ) -> VoloResult<Vec<PsoWarmupRun>> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let mut stmt = conn.prepare(
         "SELECT id, project_id, machine_id, resolution_w, resolution_h, max_minutes,
                 mode, dc_node, driver_cache_growth_bytes,

@@ -16,7 +16,7 @@ pub struct ProjectCacheBackend {
 }
 
 pub fn upsert(db: &Db, row: &ProjectCacheBackend) -> VoloResult<i64> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     conn.execute(
         "INSERT INTO project_cache_backend (
             project_id, machine_id, backend, zen_endpoint_id, notes, updated_at
@@ -39,7 +39,7 @@ pub fn upsert(db: &Db, row: &ProjectCacheBackend) -> VoloResult<i64> {
 }
 
 pub fn list(db: &Db) -> VoloResult<Vec<ProjectCacheBackend>> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let mut stmt = conn.prepare(
         "SELECT project_id, machine_id, backend, zen_endpoint_id, notes, updated_at
          FROM project_cache_backend
@@ -58,7 +58,7 @@ pub fn find(
     project_id: i64,
     machine_id: i64,
 ) -> VoloResult<Option<ProjectCacheBackend>> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let mut stmt = conn.prepare(
         "SELECT project_id, machine_id, backend, zen_endpoint_id, notes, updated_at
          FROM project_cache_backend WHERE project_id = ? AND machine_id = ?",
@@ -72,7 +72,7 @@ pub fn find(
 }
 
 pub fn delete(db: &Db, project_id: i64, machine_id: i64) -> VoloResult<()> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     conn.execute(
         "DELETE FROM project_cache_backend WHERE project_id = ? AND machine_id = ?",
         params![project_id, machine_id],

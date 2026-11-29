@@ -49,7 +49,7 @@ pub struct PsoDistribution {
 }
 
 pub fn upsert(db: &Db, distribution: &PsoDistribution) -> VoloResult<i64> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     conn.execute(
         "INSERT INTO pso_distributions
          (pso_cache_file_id, target_machine_id, status, bytes_copied, distributed_at, error_message)
@@ -77,7 +77,7 @@ pub fn upsert(db: &Db, distribution: &PsoDistribution) -> VoloResult<i64> {
 }
 
 pub fn list_for_file(db: &Db, file_id: i64) -> VoloResult<Vec<PsoDistribution>> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let mut stmt = conn.prepare(
         "SELECT id, pso_cache_file_id, target_machine_id, status, bytes_copied, distributed_at, error_message, created_at
          FROM pso_distributions

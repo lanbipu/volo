@@ -705,58 +705,62 @@ pub fn list_lens_sessions(
 /// check constrained nothing. Membership in a Rust-populated allowlist is
 /// the only check a compromised renderer can't route around by construction.
 #[tauri::command]
-pub fn read_image_as_data_url(
+pub async fn read_image_as_data_url(
     approved: tauri::State<'_, crate::commands::sidecar_stream::ApprovedImagePaths>,
     path: String,
 ) -> VoloResult<String> {
-    const MAX_IMAGE_BYTES: u64 = 50 * 1024 * 1024;
+    let approved_set = approved.0.clone();
+    tokio::task::spawn_blocking(move || {
+        const MAX_IMAGE_BYTES: u64 = 50 * 1024 * 1024;
 
-    let mime = match Path::new(&path)
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(str::to_ascii_lowercase)
-        .as_deref()
-    {
-        Some("png") => "image/png",
-        Some("jpg") | Some("jpeg") => "image/jpeg",
-        Some("webp") => "image/webp",
-        other => {
+        let mime = match Path::new(&path)
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+        {
+            Some("png") => "image/png",
+            Some("jpg") | Some("jpeg") => "image/jpeg",
+            Some("webp") => "image/webp",
+            other => {
+                return Err(VoloError::InvalidInput(format!(
+                    "unsupported image extension: {other:?}"
+                )));
+            }
+        };
+
+        let canon_path = Path::new(&path)
+            .canonicalize()
+            .map_err(|e| VoloError::Io(format!("failed to resolve image path {path}: {e}")))?;
+        {
+            let allowed = approved_set
+                .lock()
+                .map_err(|e| VoloError::Io(format!("approved-image registry poisoned: {e}")))?;
+            if !allowed.contains(&canon_path) {
+                return Err(VoloError::InvalidInput(format!(
+                    "{path} was not approved by a Rust-owned image workflow this session"
+                )));
+            }
+        }
+
+        let meta = fs::metadata(&canon_path)
+            .map_err(|e| VoloError::Io(format!("failed to stat image {path}: {e}")))?;
+        if meta.len() > MAX_IMAGE_BYTES {
             return Err(VoloError::InvalidInput(format!(
-                "unsupported image extension: {other:?}"
+                "{path} is {} bytes, exceeds the {MAX_IMAGE_BYTES}-byte cap",
+                meta.len()
             )));
         }
-    };
 
-    let canon_path = Path::new(&path)
-        .canonicalize()
-        .map_err(|e| VoloError::Io(format!("failed to resolve image path {path}: {e}")))?;
-    {
-        let allowed = approved
-            .0
-            .lock()
-            .map_err(|e| VoloError::Io(format!("approved-image registry poisoned: {e}")))?;
-        if !allowed.contains(&canon_path) {
-            return Err(VoloError::InvalidInput(format!(
-                "{path} was not approved by a Rust-owned image workflow this session"
-            )));
-        }
-    }
-
-    let meta = fs::metadata(&canon_path)
-        .map_err(|e| VoloError::Io(format!("failed to stat image {path}: {e}")))?;
-    if meta.len() > MAX_IMAGE_BYTES {
-        return Err(VoloError::InvalidInput(format!(
-            "{path} is {} bytes, exceeds the {MAX_IMAGE_BYTES}-byte cap",
-            meta.len()
-        )));
-    }
-
-    let bytes = fs::read(&canon_path)
-        .map_err(|e| VoloError::Io(format!("failed to read image {path}: {e}")))?;
-    Ok(format!(
-        "data:{mime};base64,{}",
-        base64::engine::general_purpose::STANDARD.encode(bytes)
-    ))
+        let bytes = fs::read(&canon_path)
+            .map_err(|e| VoloError::Io(format!("failed to read image {path}: {e}")))?;
+        Ok(format!(
+            "data:{mime};base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(bytes)
+        ))
+    })
+    .await
+    .map_err(|e| VoloError::Other(format!("read_image_as_data_url task join: {e}")))?
 }
 
 /// Read the one QA artifact the Lens report UI consumes. The renderer cannot
@@ -883,47 +887,51 @@ pub fn write_fixed_run_meta(
 /// Path must canonicalize to a real subdirectory of the sessions root (not the
 /// root itself) so the renderer cannot escape into arbitrary filesystem trees.
 #[tauri::command]
-pub fn delete_lens_session(sessions_root: String, session_dir: String) -> VoloResult<()> {
-    let root = Path::new(&sessions_root).canonicalize().map_err(|e| {
-        VoloError::Io(format!(
-            "failed to resolve sessions_root {sessions_root}: {e}"
-        ))
-    })?;
-    if !root.is_dir() {
-        return Err(VoloError::InvalidInput(format!(
-            "sessions_root is not a directory: {sessions_root}"
-        )));
-    }
-    let dir = Path::new(&session_dir).canonicalize().map_err(|e| {
-        VoloError::Io(format!("failed to resolve session_dir {session_dir}: {e}"))
-    })?;
-    if !dir.is_dir() {
-        return Err(VoloError::InvalidInput(format!(
-            "session_dir is not a directory: {session_dir}"
-        )));
-    }
-    if dir == root {
-        return Err(VoloError::InvalidInput(
-            "refusing to delete the sessions root itself".into(),
-        ));
-    }
-    if !dir.starts_with(&root) {
-        return Err(VoloError::InvalidInput(format!(
-            "session_dir escapes sessions_root: {session_dir}"
-        )));
-    }
-    let looks_like_session = dir.join("session.json").is_file()
-        || dir.join("fixed_run.json").is_file()
-        || dir.join("captures").join("normal").is_dir();
-    if !looks_like_session {
-        return Err(VoloError::InvalidInput(format!(
-            "refusing to delete non-session directory: {session_dir}"
-        )));
-    }
-    fs::remove_dir_all(&dir).map_err(|e| {
-        VoloError::Io(format!("failed to delete {}: {e}", dir.display()))
-    })?;
-    Ok(())
+pub async fn delete_lens_session(sessions_root: String, session_dir: String) -> VoloResult<()> {
+    tokio::task::spawn_blocking(move || {
+        let root = Path::new(&sessions_root).canonicalize().map_err(|e| {
+            VoloError::Io(format!(
+                "failed to resolve sessions_root {sessions_root}: {e}"
+            ))
+        })?;
+        if !root.is_dir() {
+            return Err(VoloError::InvalidInput(format!(
+                "sessions_root is not a directory: {sessions_root}"
+            )));
+        }
+        let dir = Path::new(&session_dir).canonicalize().map_err(|e| {
+            VoloError::Io(format!("failed to resolve session_dir {session_dir}: {e}"))
+        })?;
+        if !dir.is_dir() {
+            return Err(VoloError::InvalidInput(format!(
+                "session_dir is not a directory: {session_dir}"
+            )));
+        }
+        if dir == root {
+            return Err(VoloError::InvalidInput(
+                "refusing to delete the sessions root itself".into(),
+            ));
+        }
+        if !dir.starts_with(&root) {
+            return Err(VoloError::InvalidInput(format!(
+                "session_dir escapes sessions_root: {session_dir}"
+            )));
+        }
+        let looks_like_session = dir.join("session.json").is_file()
+            || dir.join("fixed_run.json").is_file()
+            || dir.join("captures").join("normal").is_dir();
+        if !looks_like_session {
+            return Err(VoloError::InvalidInput(format!(
+                "refusing to delete non-session directory: {session_dir}"
+            )));
+        }
+        fs::remove_dir_all(&dir).map_err(|e| {
+            VoloError::Io(format!("failed to delete {}: {e}", dir.display()))
+        })?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| VoloError::Other(format!("delete_lens_session task join: {e}")))?
 }
 
 /* ============================================================================

@@ -19,7 +19,7 @@ pub struct MachineZenInstall {
 }
 
 pub fn upsert(db: &Db, row: &MachineZenInstall) -> VoloResult<()> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     conn.execute(
         "INSERT INTO machine_zen_install (
             machine_id, install_dir,
@@ -52,7 +52,7 @@ pub fn upsert(db: &Db, row: &MachineZenInstall) -> VoloResult<()> {
 }
 
 pub fn list(db: &Db) -> VoloResult<Vec<MachineZenInstall>> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let mut stmt = conn.prepare(
         "SELECT machine_id, install_dir,
                 zen_cli_path, zen_cli_build_version, zen_cli_sha256,
@@ -70,7 +70,7 @@ pub fn list(db: &Db) -> VoloResult<Vec<MachineZenInstall>> {
 }
 
 pub fn find(db: &Db, machine_id: i64) -> VoloResult<Option<MachineZenInstall>> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let mut stmt = conn.prepare(
         "SELECT machine_id, install_dir,
                 zen_cli_path, zen_cli_build_version, zen_cli_sha256,
@@ -90,7 +90,7 @@ pub fn find(db: &Db, machine_id: i64) -> VoloResult<Option<MachineZenInstall>> {
 /// machine. Callers use the bool to decide whether to log "cleared stale
 /// state" vs no-op (T1.6 install-uninstalled handling).
 pub fn delete(db: &Db, machine_id: i64) -> VoloResult<bool> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let rows = conn.execute(
         "DELETE FROM machine_zen_install WHERE machine_id = ?",
         params![machine_id],

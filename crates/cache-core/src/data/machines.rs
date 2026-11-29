@@ -35,7 +35,7 @@ fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Machine> {
 }
 
 fn find_one(db: &Db, where_clause: &str, arg: &dyn rusqlite::ToSql) -> VoloResult<Option<Machine>> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let mut stmt = conn.prepare(&format!("{SELECT_COLS} WHERE {where_clause}"))?;
     let mut rows = stmt.query([arg])?;
     match rows.next()? {
@@ -59,7 +59,7 @@ impl Machine {
 }
 
 pub fn insert(db: &Db, machine: &Machine) -> VoloResult<i64> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     conn.execute(
         "INSERT INTO machines (hostname, ip, role, status, last_seen_at, uid) VALUES (?, ?, ?, ?, ?, ?)",
         params![
@@ -92,7 +92,7 @@ pub fn find_by_uid(db: &Db, uid: &str) -> VoloResult<Option<Machine>> {
 }
 
 pub fn list_all(db: &Db) -> VoloResult<Vec<Machine>> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let mut stmt = conn.prepare(&format!("{SELECT_COLS} ORDER BY hostname"))?;
     let rows = stmt.query_map([], from_row)?;
     let mut result = Vec::new();
@@ -103,7 +103,7 @@ pub fn list_all(db: &Db) -> VoloResult<Vec<Machine>> {
 }
 
 pub fn delete(db: &Db, id: i64) -> VoloResult<()> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     conn.execute("DELETE FROM machines WHERE id = ?", params![id])?;
     Ok(())
 }
@@ -111,7 +111,7 @@ pub fn delete(db: &Db, id: i64) -> VoloResult<()> {
 /// Updates the hostname for a machine row. Returns `InvalidInput` when no row matched.
 /// Plan 3 T6: lets users rename a machine after first discovery via the detail panel.
 pub fn rename(db: &Db, id: i64, new_hostname: &str) -> VoloResult<()> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let updated = conn.execute(
         "UPDATE machines SET hostname = ? WHERE id = ?",
         params![new_hostname, id],
@@ -125,7 +125,7 @@ pub fn rename(db: &Db, id: i64, new_hostname: &str) -> VoloResult<()> {
 /// Returns the per-machine SSH login user, or None when unset (caller uses
 /// the default `uecm-svc`). Added in migration 022 for the SSH transport.
 pub fn get_ssh_user(db: &Db, id: i64) -> VoloResult<Option<String>> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let user: Option<String> = conn.query_row(
         "SELECT ssh_user FROM machines WHERE id = ?",
         params![id],
@@ -137,7 +137,7 @@ pub fn get_ssh_user(db: &Db, id: i64) -> VoloResult<Option<String>> {
 /// Sets (or clears, with `None`) the per-machine SSH login user.
 /// Returns `InvalidInput` when no row matched.
 pub fn set_ssh_user(db: &Db, id: i64, user: Option<&str>) -> VoloResult<()> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let updated = conn.execute(
         "UPDATE machines SET ssh_user = ? WHERE id = ?",
         params![user, id],
@@ -153,7 +153,7 @@ pub fn set_ssh_user(db: &Db, id: i64, user: Option<&str>) -> VoloResult<()> {
 /// UserEngine.ini absolute path without relying on %APPDATA% expansion in the
 /// uecm-svc SSH session.
 pub fn get_ue_runtime_user(db: &Db, id: i64) -> VoloResult<Option<String>> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let user: Option<String> = conn.query_row(
         "SELECT ue_runtime_user FROM machines WHERE id = ?",
         params![id],
@@ -165,7 +165,7 @@ pub fn get_ue_runtime_user(db: &Db, id: i64) -> VoloResult<Option<String>> {
 /// Sets (or clears, with `None`) the per-machine UE runtime Windows username.
 /// Returns `InvalidInput` when no row matched.
 pub fn set_ue_runtime_user(db: &Db, id: i64, user: Option<&str>) -> VoloResult<()> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let updated = conn.execute(
         "UPDATE machines SET ue_runtime_user = ? WHERE id = ?",
         params![user, id],
@@ -180,7 +180,7 @@ pub fn set_ue_runtime_user(db: &Db, id: i64, user: Option<&str>) -> VoloResult<(
 /// the machine list view, avoiding one `get_ue_runtime_user` round trip per
 /// machine.
 pub fn list_ue_runtime_users(db: &Db) -> VoloResult<Vec<(i64, Option<String>)>> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let mut stmt = conn.prepare("SELECT id, ue_runtime_user FROM machines")?;
     let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
     let mut result = Vec::new();
@@ -193,7 +193,7 @@ pub fn list_ue_runtime_users(db: &Db) -> VoloResult<Vec<(i64, Option<String>)>> 
 /// Stamps the machine row with `CURRENT_TIMESTAMP` and a fresh status.
 /// Called by `refresh_machine` so the UI online/offline badge reflects truth.
 pub fn mark_seen(db: &Db, id: i64, status: &str) -> VoloResult<()> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     conn.execute(
         "UPDATE machines SET last_seen_at = CURRENT_TIMESTAMP, status = ? WHERE id = ?",
         params![status, id],

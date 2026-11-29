@@ -9,7 +9,7 @@ import { listCaptureProfiles, saveCaptureProfiles, enumerateVideoSources, type C
 import { isTauri } from "@/api/invoke";
 import { listLensSessions, listNetInterfaces, stillsFinish, startCaptureStills, trackerFreeLensCal, trackerFreeLensInfo, writeFixedRunMeta, type LensSessionSummary, type TrackerFreeLensInfo } from "@/api/lensCommands";
 import { ensureScreenPatterns, lensWorkspacePaths, type EnsureResult } from "@/api/lensWorkspace";
-import { cancelSidecarTaskAwaitExit, listenSidecarStream, sidecarStdinWrite, spawnSidecarStreaming, type SidecarStreamEvent } from "@/api/sidecarStream";
+import { cancelSidecarTaskAwaitExit, generateClientTaskId, listenSidecarStream, sidecarStdinWrite, startSidecarStreaming, type SidecarStreamEvent } from "@/api/sidecarStream";
 import type { ProjectCamera, ProjectCameraLens, ProjectConfig } from "@/api/types";
 import { persistOptions } from "@/lib/persist";
 import { errText } from "@/lib/toast";
@@ -204,50 +204,71 @@ interface MonitorState {
   error: string | null;
 }
 export const useMonitor = create<MonitorState>()(() => ({ key: null, task: null, url: null, source: null, sig: "off", error: null }));
+let monitorGen = 0;
 let monitorUnlisten: (() => void) | null = null;
 
 const profileKey = (v: VideoProfile) => [v.backend, v.device, v.fmtMode, v.width, v.height, v.fps, v.transferFunction].join("|");
+
+async function cancelCurrentMonitor() {
+  const { task } = useMonitor.getState();
+  monitorUnlisten?.();
+  monitorUnlisten = null;
+  useMonitor.setState({ key: null, task: null, url: null, sig: "off" });
+  if (task) await cancelSidecarTaskAwaitExit(task);
+}
 
 export async function startMonitor(v: VideoProfile) {
   const key = profileKey(v);
   const cur = useMonitor.getState();
   if (cur.key === key && cur.task) return;
-  await stopMonitor();
+  const gen = ++monitorGen;
+  await cancelCurrentMonitor();
+  if (gen !== monitorGen) return;
   if (v.backend === "synthetic" || !v.device) return;
-  useMonitor.setState({ key, sig: "waiting", url: null, source: null, error: null });
+  const taskId = generateClientTaskId();
+  useMonitor.setState({ key, task: taskId, sig: "waiting", url: null, source: null, error: null });
   const args = ["capture", "video", "--backend", v.backend, "--device", v.device, "--allow-hx", "--preview-port", "0", "--duration", "0", "--output", "json"];
   if (v.fmtMode === "manual" && v.width) args.push("--width", String(v.width));
   if (v.fmtMode === "manual" && v.height) args.push("--height", String(v.height));
   if (v.fmtMode === "manual" && v.fps) args.push("--fps", String(v.fps));
   args.push("--transfer-function", v.transferFunction);
   try {
-    const { task_id } = await spawnSidecarStreaming("vpcal", args);
-    if (useMonitor.getState().key !== key) {
-      void cancelSidecarTaskAwaitExit(task_id);
+    let exited = false;
+    const { unlisten } = await startSidecarStreaming(
+      "vpcal",
+      args,
+      (ev) => {
+        if (gen !== monitorGen || useMonitor.getState().task !== taskId) return;
+        if (ev.kind === "exit") {
+          exited = true;
+          monitorUnlisten?.();
+          monitorUnlisten = null;
+          useMonitor.setState({ task: null, url: null, sig: ev.cancelled ? "off" : "lost", error: ev.cancelled ? null : ev.stderr_tail || null });
+          return;
+        }
+        const p = ev.parsed as Record<string, unknown> | undefined;
+        if (p?.type === "preview_ready" && typeof p.mjpeg_url === "string") useMonitor.setState({ url: p.mjpeg_url });
+        if (p?.type === "source_info") useMonitor.setState({ source: p as unknown as VideoSourceInfo, sig: "ok" });
+      },
+      taskId,
+    );
+    if (gen !== monitorGen || useMonitor.getState().task !== taskId) {
+      unlisten();
+      if (!exited) void cancelSidecarTaskAwaitExit(taskId);
       return;
     }
-    useMonitor.setState({ task: task_id });
-    monitorUnlisten = await listenSidecarStream(task_id, (ev) => {
-      if (useMonitor.getState().task !== task_id) return;
-      if (ev.kind === "exit") {
-        useMonitor.setState({ task: null, url: null, sig: ev.cancelled ? "off" : "lost", error: ev.cancelled ? null : ev.stderr_tail || null });
-        return;
-      }
-      const p = ev.parsed as Record<string, unknown> | undefined;
-      if (p?.type === "preview_ready" && typeof p.mjpeg_url === "string") useMonitor.setState({ url: p.mjpeg_url });
-      if (p?.type === "source_info") useMonitor.setState({ source: p as unknown as VideoSourceInfo, sig: "ok" });
-    });
+    if (exited) unlisten();
+    else monitorUnlisten = unlisten;
   } catch (e) {
-    useMonitor.setState({ key: null, task: null, sig: "lost", error: errText(e) });
+    if (gen === monitorGen) {
+      useMonitor.setState({ key: null, task: null, sig: "lost", error: errText(e) });
+    }
   }
 }
 
 export async function stopMonitor() {
-  const { task } = useMonitor.getState();
-  monitorUnlisten?.();
-  monitorUnlisten = null;
-  useMonitor.setState({ key: null, task: null, url: null, sig: "off" });
-  if (task) await cancelSidecarTaskAwaitExit(task);
+  ++monitorGen;
+  await cancelCurrentMonitor();
 }
 
 /* ------------------------------ 追踪监听 ------------------------------ */
@@ -273,60 +294,118 @@ interface TrackState {
   error: string | null;
 }
 export const useTracking = create<TrackState>()(() => ({ task: null, label: null, pose: null, total: 0, rate: null, cameraIds: [], error: null }));
+let trackGen = 0;
 let trackUnlisten: (() => void) | null = null;
 
-export async function startTracking(protocol: string, host: string, port: number) {
-  await stopTracking();
-  useTracking.setState({ label: `${PROTOCOL_LABEL[protocol] ?? protocol} · UDP ${port}`, pose: null, total: 0, rate: null, cameraIds: [], error: null });
-  try {
-    const { task_id } = await spawnSidecarStreaming("vpcal", ["capture", "track", "--monitor", "--protocol", protocol, "--host", host, "--port", String(port), "--output", "ndjson"]);
-    useTracking.setState({ task: task_id });
-    let first: { t: number; total: number } | null = null;
-    trackUnlisten = await listenSidecarStream(task_id, (ev) => {
-      if (useTracking.getState().task !== task_id) return;
-      if (ev.kind === "exit") {
-        useTracking.setState({ task: null, error: ev.cancelled ? null : ev.stderr_tail || "监听已退出" });
-        return;
-      }
-      const p = ev.parsed as Record<string, unknown> | undefined;
-      if (p?.type !== "monitor") return;
-      const pose = (p.pose ?? {}) as Record<string, unknown>;
-      const pos = (pose.position ?? pose.translation ?? [0, 0, 0]) as number[];
-      const rotation = (pose.rotation ?? {}) as { values?: number[] };
-      const rot = (rotation.values ?? pose.euler_deg ?? []) as number[];
-      const total = Number(p.total ?? 0);
-      const now = Date.now();
-      if (!first) first = { t: now, total };
-      const dt = (now - first.t) / 1000;
-      const camId = typeof p.camera_id === "number" ? p.camera_id : null;
-      const ids = useTracking.getState().cameraIds;
-      useTracking.setState({
-        pose: {
-          x: Number(pos[0] ?? 0) / 1000,
-          y: Number(pos[1] ?? 0) / 1000,
-          z: Number(pos[2] ?? 0) / 1000,
-          pan: Number(rot[0] ?? 0),
-          tilt: Number(rot[1] ?? 0),
-          roll: Number(rot[2] ?? 0),
-          zoom: (pose.zoom_raw ?? p.zoom_raw ?? null) as number | null,
-          focus: (pose.focus_raw ?? p.focus_raw ?? null) as number | null,
-        },
-        total,
-        rate: dt > 1 ? Math.round((total - first.total) / dt) : null,
-        cameraIds: camId != null && !ids.includes(camId) ? [...ids, camId].sort((a, b) => a - b) : ids,
-      });
-    });
-  } catch (e) {
-    useTracking.setState({ task: null, error: errText(e) });
-  }
-}
-
-export async function stopTracking() {
+async function cancelCurrentTracking() {
   const { task } = useTracking.getState();
   trackUnlisten?.();
   trackUnlisten = null;
   useTracking.setState({ task: null });
   if (task) await cancelSidecarTaskAwaitExit(task);
+}
+
+export async function startTracking(protocol: string, host: string, port: number) {
+  const gen = ++trackGen;
+  await cancelCurrentTracking();
+  if (gen !== trackGen) return;
+  const taskId = generateClientTaskId();
+  useTracking.setState({ task: taskId, label: `${PROTOCOL_LABEL[protocol] ?? protocol} · UDP ${port}`, pose: null, total: 0, rate: null, cameraIds: [], error: null });
+  try {
+    let first: { t: number; total: number } | null = null;
+    let exited = false;
+    let lastFlush = 0;
+    let pending: Partial<TrackState> | null = null;
+    let flushTimer: ReturnType<typeof setTimeout> | null = null;
+    const TRACK_THROTTLE_MS = 33; // cap React/Zustand commits at ~30 Hz for 60–120 Hz tracking streams
+    const clearFlushTimer = () => {
+      if (flushTimer) {
+        clearTimeout(flushTimer);
+        flushTimer = null;
+      }
+    };
+    const flushPending = () => {
+      clearFlushTimer();
+      if (!pending || gen !== trackGen || useTracking.getState().task !== taskId) {
+        pending = null;
+        return;
+      }
+      lastFlush = performance.now();
+      const next = pending;
+      pending = null;
+      useTracking.setState(next);
+    };
+    const { unlisten } = await startSidecarStreaming(
+      "vpcal",
+      ["capture", "track", "--monitor", "--protocol", protocol, "--host", host, "--port", String(port), "--output", "ndjson"],
+      (ev) => {
+        if (gen !== trackGen || useTracking.getState().task !== taskId) return;
+        if (ev.kind === "exit") {
+          exited = true;
+          flushPending();
+          trackUnlisten?.();
+          trackUnlisten = null;
+          useTracking.setState({ task: null, error: ev.cancelled ? null : ev.stderr_tail || "监听已退出" });
+          return;
+        }
+        const p = ev.parsed as Record<string, unknown> | undefined;
+        if (p?.type !== "monitor") return;
+        const pose = (p.pose ?? {}) as Record<string, unknown>;
+        const pos = (pose.position ?? pose.translation ?? [0, 0, 0]) as number[];
+        const rotation = (pose.rotation ?? {}) as { values?: number[] };
+        const rot = (rotation.values ?? pose.euler_deg ?? []) as number[];
+        const total = Number(p.total ?? 0);
+        const now = Date.now();
+        if (!first) first = { t: now, total };
+        const dt = (now - first.t) / 1000;
+        const camId = typeof p.camera_id === "number" ? p.camera_id : null;
+        const ids = pending?.cameraIds ?? useTracking.getState().cameraIds;
+        pending = {
+          pose: {
+            x: Number(pos[0] ?? 0) / 1000,
+            y: Number(pos[1] ?? 0) / 1000,
+            z: Number(pos[2] ?? 0) / 1000,
+            pan: Number(rot[0] ?? 0),
+            tilt: Number(rot[1] ?? 0),
+            roll: Number(rot[2] ?? 0),
+            zoom: (pose.zoom_raw ?? p.zoom_raw ?? null) as number | null,
+            focus: (pose.focus_raw ?? p.focus_raw ?? null) as number | null,
+          },
+          total,
+          rate: dt > 1 ? Math.round((total - first.total) / dt) : null,
+          cameraIds: camId != null && !ids.includes(camId) ? [...ids, camId].sort((a, b) => a - b) : ids,
+        };
+        const elapsed = performance.now() - lastFlush;
+        if (elapsed >= TRACK_THROTTLE_MS) {
+          flushPending();
+        } else if (!flushTimer) {
+          flushTimer = setTimeout(flushPending, TRACK_THROTTLE_MS - elapsed);
+        }
+      },
+      taskId,
+    );
+    const cleanup = () => {
+      clearFlushTimer();
+      pending = null;
+      unlisten();
+    };
+    if (gen !== trackGen || useTracking.getState().task !== taskId) {
+      cleanup();
+      if (!exited) void cancelSidecarTaskAwaitExit(taskId);
+      return;
+    }
+    if (exited) cleanup();
+    else trackUnlisten = cleanup;
+  } catch (e) {
+    if (gen === trackGen) {
+      useTracking.setState({ task: null, error: errText(e) });
+    }
+  }
+}
+
+export async function stopTracking() {
+  ++trackGen;
+  await cancelCurrentTracking();
 }
 
 /* ------------------------------ 镜头标定（采集 + 求解） ------------------------------ */
@@ -396,6 +475,7 @@ export function missingText(cells: boolean[]): string | null {
   return miss.length ? miss.join("、") : null;
 }
 
+let captureGen = 0;
 let captureUnlisten: (() => void) | null = null;
 let lastBbox: number[] | null = null;
 let finishing = false;
@@ -418,22 +498,37 @@ export async function startLensCapture(o: StartLensOpts) {
   const topo = resolveTopology(o.cfg);
   if (!topo) throw new Error("还没有输出拓扑，先在「上屏」里配置。");
   if (useOutputSession.getState().phase === "idle") throw new Error("上屏还没开始输出。先到「上屏」开始输出。");
+  const gen = ++captureGen;
+  captureUnlisten?.();
+  captureUnlisten = null;
   useCapture.setState({ ...idleCapture(), camId: o.cam.id, stagePath: o.path, phase: "preparing", target: o.target });
   let t: EnsureResult;
   try {
     t = await ensureScreenPatterns(o.path, o.screen);
+    if (gen !== captureGen) return;
     await showStageImages(o.path, o.cfg, topo, { [o.screen]: joinPath(t.patternsDir, "normal.png") }, "校正图案");
+    if (gen !== captureGen) return;
     await stopMonitor();
+    if (gen !== captureGen) return;
   } catch (e) {
-    cap({ phase: "failed", error: errText(e) });
+    if (gen === captureGen) cap({ phase: "failed", error: errText(e) });
     throw e;
   }
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   const outDir = joinPath(lensRoot(o.path), `lens_${stamp}`);
   lastBbox = null;
   finishing = false;
+  const taskId = generateClientTaskId();
+  cap({ phase: "capturing", task: taskId, outDir, startedAt: Date.now() });
+  let unlisten: (() => void) | null = null;
   try {
-    const { task_id } = await startCaptureStills({
+    unlisten = await listenSidecarStream(taskId, (ev) => onCaptureEvent(ev, taskId, o, t, outDir));
+    if (gen !== captureGen) {
+      unlisten();
+      return;
+    }
+    captureUnlisten = unlisten;
+    await startCaptureStills({
       backend: o.video.backend,
       device: o.video.device,
       outDir,
@@ -443,11 +538,20 @@ export async function startLensCapture(o: StartLensOpts) {
       height: o.video.fmtMode === "manual" ? o.video.height : null,
       fps: o.video.fmtMode === "manual" ? o.video.fps : null,
       transferFunction: o.video.transferFunction,
+      taskId,
     });
-    cap({ phase: "capturing", task: task_id, outDir, startedAt: Date.now() });
-    captureUnlisten = await listenSidecarStream(task_id, (ev) => onCaptureEvent(ev, task_id, o, t, outDir));
+    if (gen !== captureGen) {
+      unlisten();
+      if (captureUnlisten === unlisten) captureUnlisten = null;
+      void cancelSidecarTaskAwaitExit(taskId);
+      return;
+    }
   } catch (e) {
-    cap({ phase: "failed", task: null, error: errText(e) });
+    unlisten?.();
+    if (captureUnlisten === unlisten) captureUnlisten = null;
+    if (gen === captureGen) {
+      cap({ phase: "failed", task: null, error: errText(e) });
+    }
     throw e;
   }
 }
@@ -533,6 +637,7 @@ export async function snapNow() {
 }
 
 export async function abortLensCapture(path: string, cfg: ProjectConfig) {
+  ++captureGen;
   const { task } = useCapture.getState();
   captureUnlisten?.();
   captureUnlisten = null;
@@ -542,4 +647,9 @@ export async function abortLensCapture(path: string, cfg: ProjectConfig) {
   if (topo && useOutputSession.getState().phase === "showing") await showPicture(path, cfg, topo, "black", undefined).catch(() => {});
 }
 
-export const resetCapture = () => useCapture.setState(idleCapture());
+export const resetCapture = () => {
+  ++captureGen;
+  captureUnlisten?.();
+  captureUnlisten = null;
+  useCapture.setState(idleCapture());
+};

@@ -155,11 +155,13 @@ fn create_share_blocking(
                 op_pass.as_deref(),
             )?;
             // PS script succeeded — host-side `ddc-svc` exists and
-            // `New-SmbShare` is up. Now persist the alias locally so the
-            // operator host can transparently mount the share AND so future
-            // injection calls can read the password back.
-            let host_hn = host_hostname(db, host_machine_id)?;
-            let alias = format!("UECM:share:{}:{}", host_hn, svc_user);
+            // `New-SmbShare` is up. Now persist the canonical alias locally so
+            // GUI, CLI, and deploy workflows all read the same SecretStore key.
+            let host_machine = data_machines::find_by_id(db, host_machine_id)?.ok_or_else(|| {
+                VoloError::InvalidInput(format!("machine {} not found", host_machine_id))
+            })?;
+            let alias =
+                cache_core::core::secrets::share_secret_alias(&host_machine, &svc_user);
             // Persist the svc password to the cross-platform SecretStore (AES-GCM)
             // so inject_share_credential_to_clients reads it back from any operator
             // OS — replaces the old cmdkey + DPAPI persistence.
@@ -191,19 +193,17 @@ fn create_share_blocking(
         credential_alias: persisted_alias.clone(),
     };
     // PS scripts replace existing host-side shares idempotently; mirror that
-    // on the SQLite side so a Mode A -> Mode B re-creation doesn't trip the
-    // (host_machine_id, share_name) UNIQUE constraint.
-    let existing = data_shares::find_by_host(db, host_machine_id)?
+    // on the SQLite side so a Mode A -> Mode B re-creation (including case-only
+    // renames on Windows SMB) doesn't leave duplicate rows behind.
+    for prior in data_shares::find_by_host(db, host_machine_id)?
         .into_iter()
-        .find(|s| s.share_name == share_name);
-    let share_config_id = if let Some(prior) = existing {
+        .filter(|s| s.share_name.eq_ignore_ascii_case(&share_name))
+    {
         if let Some(prior_id) = prior.id {
             data_shares::delete(db, prior_id)?;
         }
-        data_shares::insert(db, &cfg)?
-    } else {
-        data_shares::insert(db, &cfg)?
-    };
+    }
+    let share_config_id = data_shares::insert(db, &cfg)?;
 
     Ok(CreateShareResponse {
         share_config_id,
@@ -576,15 +576,38 @@ fn teardown_share_blocking(
     let host_ip = host_ip(db, share.host_machine_id)?;
     let host_hn = host_hostname(db, share.host_machine_id)?;
 
+    // Canonical Mode-B aliases are keyed per `(machine.uid, svc_user)`, so two
+    // Mode-B shares on the same host share one `ddc-svc` account and SecretStore
+    // entry. Only drop the remote service user and local secret/credential row
+    // when this share is Mode B AND no other Mode-B share on the same host still
+    // references the same alias. Never delete Mode-A operator credentials.
+    let other_managed_refs = if share.mode == ShareMode::Managed {
+        if let Some(alias) = share.credential_alias.as_deref() {
+            data_shares::find_by_host(db, share.host_machine_id)?
+                .iter()
+                .any(|s| {
+                    s.id != Some(share_config_id)
+                        && s.mode == ShareMode::Managed
+                        && s.credential_alias.as_deref() == Some(alias)
+                })
+        } else {
+            false
+        }
+    } else {
+        false
+    };
+    let can_drop_svc_cred = share.mode == ShareMode::Managed && !other_managed_refs;
+
     // Mode B: the dedicated svc account (username on the credential row keyed by
-    // the share alias) is removed together with the share.
-    let svc_username: Option<String> = match share.mode {
-        ShareMode::Managed => share
+    // the share alias) is removed together with the share when unreferenced.
+    let svc_username: Option<String> = if can_drop_svc_cred {
+        share
             .credential_alias
             .as_deref()
             .and_then(|alias| data_creds::find_by_alias(db, alias).ok().flatten())
-            .map(|c| c.username),
-        ShareMode::Open => None,
+            .map(|c| c.username)
+    } else {
+        None
     };
 
     let message = core_shares::teardown(
@@ -595,13 +618,16 @@ fn teardown_share_blocking(
         keep_files,
     )?;
 
-    // Remote teardown succeeded — drop local bookkeeping. Mode B: also remove the
-    // stored secret + credential row so the freed alias doesn't linger in the UI.
-    if let Some(alias) = share.credential_alias.as_deref() {
-        if let Ok(store) = cache_core::core::secrets::SecretStore::from_config() {
-            let _ = store.delete(alias);
+    // Remote teardown succeeded — drop local bookkeeping. Mode B (when this was
+    // the last share referencing that alias): also remove the stored secret +
+    // credential row so the freed alias doesn't linger in the UI.
+    if can_drop_svc_cred {
+        if let Some(alias) = share.credential_alias.as_deref() {
+            if let Ok(store) = cache_core::core::secrets::SecretStore::from_config() {
+                let _ = store.delete(alias);
+            }
+            let _ = data_creds::delete_by_alias(db, alias);
         }
-        let _ = data_creds::delete_by_alias(db, alias);
     }
     data_shares::delete(db, share_config_id)?;
 

@@ -15,9 +15,7 @@ pub fn handle(ctx: &mut Ctx<'_>, action: ShareAction) -> VoloResult<()> {
         ShareAction::Create { mode, host, share, local_path, yes, dry_run, cred } => {
             let outcome = destructive::check(yes, dry_run, "share.create")?;
             // Validate mode + credential + host inventory locally before
-            // reporting any dry-run success. The real `create()` path does a
-            // `machines::find_by_ip` lookup AFTER side effects; we want
-            // dry-run preview to fail-fast on host typos.
+            // reporting any dry-run success so typos fail fast.
             let resolved_mode = match mode.as_str() {
                 "a" | "A" => "open (Mode A, Guest+Everyone)",
                 "b" | "B" => "managed (Mode B, dedicated ddc-svc)",
@@ -33,9 +31,9 @@ pub fn handle(ctx: &mut Ctx<'_>, action: ShareAction) -> VoloResult<()> {
             cred.preflight(db)?;
             // Mirror `create()` host resolution: IP first, then hostname fallback.
             let host_found = cache_core::data::machines::find_by_ip(db, &host)?.is_some()
-                || cache_core::data::machines::list_all(db)
-                    .ok()
-                    .is_some_and(|rows| rows.iter().any(|m| m.hostname == host));
+                || cache_core::data::machines::list_all(db)?
+                    .iter()
+                    .any(|m| m.hostname == host);
             if !host_found {
                 return Err(VoloError::InvalidInput(format!(
                     "host '{}' is not in the machine inventory; run `machine add` first",
@@ -63,16 +61,22 @@ pub fn handle(ctx: &mut Ctx<'_>, action: ShareAction) -> VoloResult<()> {
             let db = ctx.require_db()?;
             cred.preflight(db)?;
             if outcome == Outcome::DryRun {
-                // Dry-run validates that a Mode-B share alias EXISTS for the
-                // target, without decrypting it. The real `--yes` path runs
-                // `find_share_svc_password` which reads the SecretStore; doing
-                // that here would read secret material unnecessarily.
-                let alias_present = find_managed_share_for_target(db, &target_host).is_ok();
-                if !alias_present {
-                    return Err(VoloError::InvalidInput(format!(
-                        "no Mode B share found for host '{}'; create one via `share create --mode b` first",
-                        target_host
-                    )));
+                // Dry-run validates that a Mode-B share WITH a credential_alias
+                // (and matching recorded username, if present) exists for the
+                // target, without decrypting SecretStore material.
+                let share = find_managed_share_for_target(db, &target_host)?;
+                let alias = share.credential_alias.as_deref().ok_or_else(|| {
+                    VoloError::InvalidInput(format!(
+                        "managed share for host '{target_host}' has no credential_alias"
+                    ))
+                })?;
+                if let Some(rec) = cache_core::data::credentials::find_by_alias(db, alias)? {
+                    if !rec.username.eq_ignore_ascii_case(&svc_user) {
+                        return Err(VoloError::InvalidInput(format!(
+                            "managed share alias '{alias}' is registered for service user '{}', not '{}'",
+                            rec.username, svc_user
+                        )));
+                    }
                 }
                 destructive::emit_plan(
                     ctx.emitter.as_mut(),
@@ -151,10 +155,37 @@ fn create(
     cred.preflight(db)?;
     let (op_user, op_pass): (Option<&str>, Option<&str>) = (None, None);
 
+    // Validate mode before touching the DB or remote host.
+    if !matches!(mode, "a" | "A" | "b" | "B") {
+        return Err(VoloError::InvalidInput(format!(
+            "unknown share mode '{}'; expected 'a' or 'b'",
+            mode
+        )));
+    }
+
+    // Resolve host's machine record FIRST so we never apply remote side effects
+    // for an unknown host AND we can derive the canonical machine.uid alias.
+    let host_machine = match cache_core::data::machines::find_by_ip(db, host)? {
+        Some(m) => Some(m),
+        None => cache_core::data::machines::list_all(db)?
+            .into_iter()
+            .find(|m| m.hostname == host),
+    }
+    .ok_or_else(|| {
+        VoloError::InvalidInput(format!(
+            "host '{}' is not in the machine inventory; run `machine add` first",
+            host
+        ))
+    })?;
+    let machine_id = host_machine.id.expect("machine from DB has id");
+
     let (result, share_mode, credential_alias) = match mode {
         "a" | "A" => {
             let r = shares::create_mode_a(host, share, local_path, op_user, op_pass)?;
-            (r, ShareMode::Open, cred.cred_alias.clone())
+            // Mode A is anonymous/open and never owns a service credential alias
+            // (storing `cred.cred_alias` here would cause later teardown to delete
+            // an unrelated operator credential).
+            (r, ShareMode::Open, None)
         }
         "b" | "B" => {
             let svc_user = "ddc-svc";
@@ -168,35 +199,38 @@ fn create(
                 op_user,
                 op_pass,
             )?;
-            // Persist svc password to the cross-platform SecretStore (AES-GCM)
-            // so subsequent `inject-system-cred` / Robocopy fan-out can resolve
-            // it from any operator OS. Replaces the old cmdkey + DPAPI path.
-            let svc_alias = format!("share-{}-{}", host, share);
+            // Persist svc password under the canonical machine.uid alias shared
+            // by GUI, CLI, and deploy_workflow, and ensure a SQLite credentials
+            // row exists so GUI injection can resolve the service username.
+            let svc_alias =
+                cache_core::core::secrets::share_secret_alias(&host_machine, svc_user);
             cache_core::core::secrets::SecretStore::from_config()?.put(&svc_alias, &svc_pass)?;
+            if cache_core::data::credentials::find_by_alias(db, &svc_alias)?.is_none() {
+                cache_core::data::credentials::insert(
+                    db,
+                    &cache_core::data::CredentialRecord {
+                        id: None,
+                        alias: svc_alias.clone(),
+                        kind: cache_core::data::CredentialKind::Share,
+                        username: svc_user.to_string(),
+                    },
+                )?;
+            }
             (r, ShareMode::Managed, Some(svc_alias))
         }
-        other => {
-            return Err(VoloError::InvalidInput(format!(
-                "unknown share mode '{}'; expected 'a' or 'b'",
-                other
-            )))
-        }
+        _ => unreachable!("mode validated above"),
     };
 
-    // Resolve host's machine_id. Try by IP first; fall back to hostname match.
-    let host_machine = cache_core::data::machines::find_by_ip(db, host)?
-        .or_else(|| {
-            cache_core::data::machines::list_all(db).ok().and_then(|rows| {
-                rows.into_iter().find(|m| m.hostname == host)
-            })
-        })
-        .ok_or_else(|| {
-            VoloError::InvalidInput(format!(
-                "host '{}' is not in the machine inventory; run `machine add` first",
-                host
-            ))
-        })?;
-    let machine_id = host_machine.id.expect("machine from DB has id");
+    // Replace any existing rows for (machine_id, share) case-insensitively so
+    // re-creating idempotently mirrors Windows SMB and GUI create_share_blocking.
+    for prior in data_shares::find_by_host(db, machine_id)?
+        .into_iter()
+        .filter(|s| s.share_name.eq_ignore_ascii_case(share))
+    {
+        if let Some(prior_id) = prior.id {
+            data_shares::delete(db, prior_id)?;
+        }
+    }
 
     let config = data_shares::ShareConfig {
         id: None,
@@ -237,12 +271,10 @@ fn inject_system_cred(
     cred.preflight(db)?;
     let (op_user, op_pass): (Option<&str>, Option<&str>) = (None, None);
 
-    // Look up the share's svc password from the SecretStore alias created during `share create`.
-    // The alias scheme matches `share create`: `share-<host>-<share>`. For
-    // inject-system-cred we only know target_host + svc_user, so we look for
-    // ANY alias starting with `share-<target_host>-`.
-    let svc_pass = find_share_svc_password(db, target_host, svc_user)?;
+    // Resolve the managed share's persisted credential_alias from SQLite and
+    // fetch its svc password from the SecretStore.
     let share = find_managed_share_for_target(db, target_host)?;
+    let svc_pass = find_share_svc_password(db, &share, target_host, svc_user)?;
     let svc_server =
         cache_core::core::shares::smb_server_name_for_share(db, &share)?;
 
@@ -293,19 +325,28 @@ fn find_managed_share_for_target(
     )))
 }
 
-/// Looks up the svc password for any Mode-B share on `target_host`.
+/// Looks up the svc password for the resolved Mode-B share on `target_host`,
+/// verifying that any recorded credential username matches `svc_user`.
 fn find_share_svc_password(
     db: &cache_core::data::Db,
+    share: &data_shares::ShareConfig,
     target_host: &str,
-    _svc_user: &str,
+    svc_user: &str,
 ) -> VoloResult<String> {
-    let share = find_managed_share_for_target(db, target_host)?;
-    let alias = share.credential_alias.ok_or_else(|| {
+    let alias = share.credential_alias.as_deref().ok_or_else(|| {
         VoloError::InvalidInput(format!(
             "managed share for host '{target_host}' has no credential_alias"
         ))
     })?;
-    cache_core::core::secrets::get_share_secret_migrating(&alias)?.ok_or_else(|| {
+    if let Some(rec) = cache_core::data::credentials::find_by_alias(db, alias)? {
+        if !rec.username.eq_ignore_ascii_case(svc_user) {
+            return Err(VoloError::InvalidInput(format!(
+                "managed share alias '{alias}' is registered for service user '{}', not '{}'",
+                rec.username, svc_user
+            )));
+        }
+    }
+    cache_core::core::secrets::get_share_secret_migrating(alias)?.ok_or_else(|| {
         VoloError::InvalidInput(format!(
             "no stored svc password for alias '{}'. The share may have been created \
              outside this CLI; re-create it via `share create --mode b`.",

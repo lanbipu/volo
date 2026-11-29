@@ -267,7 +267,7 @@ fn check_zen_reachable(db: &Db, machine_id: i64) -> VoloResult<CheckOutcome> {
     // Look across all endpoints for any latest-probe reachable inside the
     // freshness window. Same matcher as `core::cache_backend::machine_zen_reachable`
     // but inlined here so we can produce richer outcome messages.
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let mut any_reachable = false;
     let mut any_probe_seen = false;
     let mut latest_probe_age_secs: Option<i64> = None;
@@ -574,7 +574,7 @@ fn check_zen_cache_provider_ready(
         placeholders.join(",")
     );
     let latest: Option<(String, bool)> = {
-        let conn = db.lock().unwrap();
+        let conn = crate::data::lock_db(db)?;
         let mut stmt = conn.prepare(&sql)?;
         let mut params_vec: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(endpoint_ids.len() + 1);
         params_vec.push(&ZEN_CACHE_STATS_FRESHNESS_WINDOW);

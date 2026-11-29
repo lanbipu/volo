@@ -14,6 +14,7 @@ channel (see ``docs/c1-capture-service.md`` and the live-capture plan).
 from __future__ import annotations
 
 import json
+import os
 import queue
 import sys
 import threading
@@ -299,7 +300,10 @@ def video(ctx, backend, device, width, height, fps, transfer_function, preview_p
         # shell/CI/subprocess call that doesn't hold stdin open) must still run
         # its requested duration/frame count, not exit after the first EOF.
         finish = threading.Event()
-        implicit_finish_on_eof = duration_s == 0 and preview_port is not None
+        implicit_finish_on_eof = (
+            (duration_s == 0 and preview_port is not None)
+            or os.environ.get("VOLO_EXIT_ON_STDIN_EOF") == "1"
+        )
         # Initialized before the control thread starts: _stdin_pump's status
         # handler reads it, and a status probe can arrive arbitrarily early.
         n = 0

@@ -339,7 +339,7 @@ fn endpoint_latest_probe_is_fresh_and_reachable(
     db: &Db,
     endpoint_id: i64,
 ) -> VoloResult<bool> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let mut stmt = conn.prepare(
         "SELECT reachable, datetime(probed_at) > datetime('now', ?2) AS fresh
          FROM zen_probes

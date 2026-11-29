@@ -29,7 +29,7 @@ pub struct ZenProbe {
 }
 
 pub fn insert(db: &Db, probe: &ZenProbe) -> VoloResult<i64> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     conn.execute(
         "INSERT INTO zen_probes (
             endpoint_id, probed_at, reachable, schema_version,
@@ -59,7 +59,7 @@ pub fn insert(db: &Db, probe: &ZenProbe) -> VoloResult<i64> {
 }
 
 pub fn list(db: &Db) -> VoloResult<Vec<ZenProbe>> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let mut stmt = conn.prepare(
         "SELECT id, endpoint_id, probed_at, reachable, schema_version,
                 effective_port, pid, uptime_seconds, data_root, is_dedicated,
@@ -76,7 +76,7 @@ pub fn list(db: &Db) -> VoloResult<Vec<ZenProbe>> {
 }
 
 pub fn list_recent(db: &Db, endpoint_id: i64, limit: i64) -> VoloResult<Vec<ZenProbe>> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let mut stmt = conn.prepare(
         "SELECT id, endpoint_id, probed_at, reachable, schema_version,
                 effective_port, pid, uptime_seconds, data_root, is_dedicated,
@@ -95,7 +95,7 @@ pub fn list_recent(db: &Db, endpoint_id: i64, limit: i64) -> VoloResult<Vec<ZenP
 }
 
 pub fn get(db: &Db, probe_id: i64) -> VoloResult<Option<ZenProbe>> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let mut stmt = conn.prepare(
         "SELECT id, endpoint_id, probed_at, reachable, schema_version,
                 effective_port, pid, uptime_seconds, data_root, is_dedicated,
@@ -112,7 +112,7 @@ pub fn get(db: &Db, probe_id: i64) -> VoloResult<Option<ZenProbe>> {
 }
 
 pub fn delete(db: &Db, probe_id: i64) -> VoloResult<()> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     conn.execute("DELETE FROM zen_probes WHERE id = ?", params![probe_id])?;
     Ok(())
 }

@@ -51,7 +51,7 @@ pub struct PsoInvalidationEvent {
 }
 
 pub fn insert_if_absent(db: &Db, event: &PsoInvalidationEvent) -> VoloResult<()> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     conn.execute(
         "INSERT OR IGNORE INTO pso_invalidation_events
          (project_id, machine_id, warmup_run_id, driver_cache_snapshot_id, reason, detail)
@@ -74,7 +74,7 @@ pub fn list_for_warmup(
     machine_id: i64,
     warmup_run_id: i64,
 ) -> VoloResult<Vec<PsoInvalidationEvent>> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let mut stmt = conn.prepare(
         "SELECT id, project_id, machine_id, warmup_run_id, driver_cache_snapshot_id,
                 reason, detail, detected_at

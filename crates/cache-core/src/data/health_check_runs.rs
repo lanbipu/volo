@@ -14,7 +14,7 @@ pub struct HealthCheckRow {
 }
 
 pub fn upsert(db: &Db, scan_run_id: i64, machine_id: i64, results: &JsonValue) -> VoloResult<()> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let results_json = serde_json::to_string(results)
         .map_err(|e| VoloError::OperationFailed(e.to_string()))?;
     conn.execute(
@@ -48,7 +48,7 @@ fn row_to_health_check_row(row: &rusqlite::Row) -> rusqlite::Result<HealthCheckR
 }
 
 pub fn find(db: &Db, scan_run_id: i64, machine_id: i64) -> VoloResult<Option<HealthCheckRow>> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let mut stmt = conn.prepare(
         "SELECT scan_run_id, machine_id, machine_results_json
          FROM health_check_runs
@@ -63,7 +63,7 @@ pub fn find(db: &Db, scan_run_id: i64, machine_id: i64) -> VoloResult<Option<Hea
 }
 
 pub fn list_for_run(db: &Db, scan_run_id: i64) -> VoloResult<Vec<HealthCheckRow>> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let mut stmt = conn.prepare(
         "SELECT scan_run_id, machine_id, machine_results_json
          FROM health_check_runs

@@ -18,7 +18,7 @@ pub struct PsoCacheFile {
 }
 
 pub fn upsert(db: &Db, file: &PsoCacheFile) -> VoloResult<i64> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     conn.execute(
         "INSERT INTO pso_cache_files
          (project_id, source_machine_id, file_path, file_name, size_bytes, gpu_signature, ue_version)
@@ -49,7 +49,7 @@ pub fn upsert(db: &Db, file: &PsoCacheFile) -> VoloResult<i64> {
 }
 
 pub fn list_by_project(db: &Db, project_id: i64) -> VoloResult<Vec<PsoCacheFile>> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let mut stmt = conn.prepare(
         "SELECT id, project_id, source_machine_id, file_path, file_name, size_bytes, gpu_signature, ue_version, collected_at
          FROM pso_cache_files
@@ -65,7 +65,7 @@ pub fn list_by_project(db: &Db, project_id: i64) -> VoloResult<Vec<PsoCacheFile>
 }
 
 pub fn get(db: &Db, file_id: i64) -> VoloResult<Option<PsoCacheFile>> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let result = conn.query_row(
         "SELECT id, project_id, source_machine_id, file_path, file_name, size_bytes, gpu_signature, ue_version, collected_at
          FROM pso_cache_files WHERE id = ?",
@@ -80,7 +80,7 @@ pub fn get(db: &Db, file_id: i64) -> VoloResult<Option<PsoCacheFile>> {
 }
 
 pub fn delete(db: &Db, file_id: i64) -> VoloResult<()> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     conn.execute("DELETE FROM pso_cache_files WHERE id = ?", [file_id])?;
     Ok(())
 }

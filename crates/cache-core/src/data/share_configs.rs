@@ -47,7 +47,7 @@ pub struct ShareConfig {
 }
 
 pub fn insert(db: &Db, share: &ShareConfig) -> VoloResult<i64> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     conn.execute(
         "INSERT INTO share_configs (host_machine_id, share_name, unc_path, local_path, mode, credential_alias) \
          VALUES (?, ?, ?, ?, ?, ?)",
@@ -64,7 +64,7 @@ pub fn insert(db: &Db, share: &ShareConfig) -> VoloResult<i64> {
 }
 
 pub fn list_all(db: &Db) -> VoloResult<Vec<ShareConfig>> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let mut stmt = conn.prepare(
         "SELECT id, host_machine_id, share_name, unc_path, local_path, mode, credential_alias \
          FROM share_configs ORDER BY id",
@@ -88,7 +88,7 @@ pub fn list_all(db: &Db) -> VoloResult<Vec<ShareConfig>> {
 }
 
 pub fn find_by_id(db: &Db, id: i64) -> VoloResult<Option<ShareConfig>> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let mut stmt = conn.prepare(
         "SELECT id, host_machine_id, share_name, unc_path, local_path, mode, credential_alias \
          FROM share_configs WHERE id = ?",
@@ -110,7 +110,7 @@ pub fn find_by_id(db: &Db, id: i64) -> VoloResult<Option<ShareConfig>> {
 }
 
 pub fn find_by_host(db: &Db, host_machine_id: i64) -> VoloResult<Vec<ShareConfig>> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let mut stmt = conn.prepare(
         "SELECT id, host_machine_id, share_name, unc_path, local_path, mode, credential_alias \
          FROM share_configs WHERE host_machine_id = ? ORDER BY share_name",
@@ -134,7 +134,7 @@ pub fn find_by_host(db: &Db, host_machine_id: i64) -> VoloResult<Vec<ShareConfig
 }
 
 pub fn delete(db: &Db, id: i64) -> VoloResult<()> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     conn.execute("DELETE FROM share_configs WHERE id = ?", params![id])?;
     Ok(())
 }

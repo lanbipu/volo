@@ -28,7 +28,7 @@ pub struct Project {
 }
 
 pub fn upsert(db: &Db, project: &Project) -> VoloResult<i64> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     conn.execute(
         "INSERT INTO projects (
             uproject_name,
@@ -71,7 +71,7 @@ pub fn upsert(db: &Db, project: &Project) -> VoloResult<i64> {
 }
 
 pub fn list(db: &Db) -> VoloResult<Vec<Project>> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let mut stmt = conn.prepare(
         "SELECT id, uproject_name, uproject_stem_lower, uproject_guid, display_name,
                 first_seen_at, last_seen_at,
@@ -88,7 +88,7 @@ pub fn list(db: &Db) -> VoloResult<Vec<Project>> {
 }
 
 pub fn get(db: &Db, project_id: i64) -> VoloResult<Option<Project>> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let mut stmt = conn.prepare(
         "SELECT id, uproject_name, uproject_stem_lower, uproject_guid, display_name,
                 first_seen_at, last_seen_at,
@@ -105,7 +105,7 @@ pub fn get(db: &Db, project_id: i64) -> VoloResult<Option<Project>> {
 }
 
 pub fn delete(db: &Db, project_id: i64) -> VoloResult<()> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     conn.execute("DELETE FROM projects WHERE id = ?", params![project_id])?;
     Ok(())
 }

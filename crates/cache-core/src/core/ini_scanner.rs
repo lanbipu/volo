@@ -383,7 +383,7 @@ pub fn build_zen_ctx_for_machine(
     // are filtered out.
     let mut endpoint_reachability = Vec::with_capacity(endpoints.len() * 2);
     {
-        let conn = db.lock().unwrap();
+        let conn = crate::data::lock_db(db)?;
         let probe_for = |endpoint_id: i64| -> VoloResult<bool> {
             let mut stmt = conn.prepare(
                 "SELECT reachable,
@@ -532,7 +532,7 @@ pub fn pick_highest_ue_version(installs: &[(String, String)]) -> Option<String> 
 /// for an otherwise-correct deployment. Return both addresses so the
 /// rule's host-equality check accepts whichever form the operator used.
 fn lookup_machine_addresses(db: &Db, machine_id: i64) -> VoloResult<(String, String)> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let mut stmt = conn.prepare("SELECT hostname, ip FROM machines WHERE id = ?1")?;
     let mut rows = stmt.query(params![machine_id])?;
     if let Some(row) = rows.next()? {

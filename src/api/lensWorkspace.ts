@@ -8,7 +8,7 @@
    分隔符拼。 */
 import { call } from "./invoke";
 import { exportVpcalScreen } from "./meshCommands";
-import { spawnSidecarStreaming, listenSidecarStream } from "./sidecarStream";
+import { startSidecarStreaming } from "./sidecarStream";
 import type { SidecarStreamLineEvent } from "./sidecarStream";
 
 /* ----------------------------- 路径推导（纯函数） ----------------------------- */
@@ -130,32 +130,37 @@ function tagStage(e: unknown, stage: "export" | "pattern"): EnsureError {
   return err;
 }
 
-/** 运行一次性 vpcal sidecar 到退出；非零退出 → reject（stderr_tail）。
- *  pattern generate 是秒级渲染任务，spawn 后再订阅足够（不会先于订阅退出）。 */
+/** 运行一次性 vpcal sidecar 到退出；先订阅再 spawn，彻底避免快退出竞态。 */
 function runVpcalToCompletion(
   args: string[],
   onLine?: (ev: SidecarStreamLineEvent) => void,
 ): Promise<void> {
   return new Promise<void>((resolve, reject) => {
-    void spawnSidecarStreaming("vpcal", args)
-      .then(({ task_id }) => {
-        let unlisten: (() => void) | null = null;
-        void listenSidecarStream(task_id, (ev) => {
-          if (ev.kind === "line") {
-            onLine?.(ev);
-            return;
-          }
-          unlisten?.();
-          if (ev.fatal || (ev.exit_code != null && ev.exit_code !== 0)) {
-            reject(new Error(ev.stderr_tail || `vpcal pattern generate exit ${ev.exit_code}`));
-          } else {
-            resolve();
-          }
-        }).then((fn) => {
-          unlisten = fn;
-        });
+    let unlisten: (() => void) | null = null;
+    let settled = false;
+    void startSidecarStreaming("vpcal", args, (ev) => {
+      if (ev.kind === "line") {
+        onLine?.(ev);
+        return;
+      }
+      settled = true;
+      unlisten?.();
+      if (ev.fatal || (ev.exit_code != null && ev.exit_code !== 0)) {
+        reject(new Error(ev.stderr_tail || `vpcal pattern generate exit ${ev.exit_code}`));
+      } else {
+        resolve();
+      }
+    })
+      .then(({ unlisten: fn }) => {
+        if (settled) fn();
+        else unlisten = fn;
       })
-      .catch(reject);
+      .catch((err) => {
+        if (!settled) {
+          settled = true;
+          reject(err);
+        }
+      });
   });
 }
 

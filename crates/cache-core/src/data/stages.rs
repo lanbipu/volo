@@ -52,7 +52,7 @@ fn strings(conn: &rusqlite::Connection, sql: &str, id: i64) -> VoloResult<Vec<St
 /// Attach a machine to a Stage. Idempotent.
 pub fn assign_machine(db: &Db, stage_id: &str, machine_id: i64) -> VoloResult<()> {
     let stage_id = check_stage_id(stage_id)?;
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     ensure_exists(&conn, "machines", machine_id)?;
     conn.execute(
         "INSERT OR IGNORE INTO stage_machines (stage_id, machine_id) VALUES (?, ?)",
@@ -64,7 +64,7 @@ pub fn assign_machine(db: &Db, stage_id: &str, machine_id: i64) -> VoloResult<()
 /// Detach a machine from a Stage. No-op when it wasn't attached.
 pub fn unassign_machine(db: &Db, stage_id: &str, machine_id: i64) -> VoloResult<()> {
     let stage_id = check_stage_id(stage_id)?;
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     conn.execute(
         "DELETE FROM stage_machines WHERE stage_id = ? AND machine_id = ?",
         params![stage_id, machine_id],
@@ -75,7 +75,7 @@ pub fn unassign_machine(db: &Db, stage_id: &str, machine_id: i64) -> VoloResult<
 /// Attach a UE project (cache `projects.id`) to a Stage. Idempotent.
 pub fn assign_project(db: &Db, stage_id: &str, project_id: i64) -> VoloResult<()> {
     let stage_id = check_stage_id(stage_id)?;
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     ensure_exists(&conn, "projects", project_id)?;
     conn.execute(
         "INSERT OR IGNORE INTO stage_projects (stage_id, project_id) VALUES (?, ?)",
@@ -87,7 +87,7 @@ pub fn assign_project(db: &Db, stage_id: &str, project_id: i64) -> VoloResult<()
 /// Detach a UE project from a Stage. No-op when it wasn't attached.
 pub fn unassign_project(db: &Db, stage_id: &str, project_id: i64) -> VoloResult<()> {
     let stage_id = check_stage_id(stage_id)?;
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     conn.execute(
         "DELETE FROM stage_projects WHERE stage_id = ? AND project_id = ?",
         params![stage_id, project_id],
@@ -98,7 +98,7 @@ pub fn unassign_project(db: &Db, stage_id: &str, project_id: i64) -> VoloResult<
 /// Machines and UE projects owned by `stage_id` (ascending ids).
 pub fn membership(db: &Db, stage_id: &str) -> VoloResult<StageMembership> {
     let stage_id = check_stage_id(stage_id)?;
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     Ok(StageMembership {
         stage_id: stage_id.to_string(),
         machine_ids: ids(
@@ -116,7 +116,7 @@ pub fn membership(db: &Db, stage_id: &str) -> VoloResult<StageMembership> {
 
 /// Every Stage a machine belongs to.
 pub fn stages_for_machine(db: &Db, machine_id: i64) -> VoloResult<Vec<String>> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     strings(
         &conn,
         "SELECT stage_id FROM stage_machines WHERE machine_id = ? ORDER BY stage_id",
@@ -126,7 +126,7 @@ pub fn stages_for_machine(db: &Db, machine_id: i64) -> VoloResult<Vec<String>> {
 
 /// Every Stage a UE project belongs to.
 pub fn stages_for_project(db: &Db, project_id: i64) -> VoloResult<Vec<String>> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     strings(
         &conn,
         "SELECT stage_id FROM stage_projects WHERE project_id = ? ORDER BY stage_id",
@@ -138,7 +138,7 @@ pub fn stages_for_project(db: &Db, project_id: i64) -> VoloResult<Vec<String>> {
 /// Machines / projects themselves are untouched.
 pub fn forget_stage(db: &Db, stage_id: &str) -> VoloResult<()> {
     let stage_id = check_stage_id(stage_id)?;
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     conn.execute("DELETE FROM stage_machines WHERE stage_id = ?", params![stage_id])?;
     conn.execute("DELETE FROM stage_projects WHERE stage_id = ?", params![stage_id])?;
     Ok(())

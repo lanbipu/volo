@@ -110,7 +110,7 @@ pub fn upsert_tx(conn: &Connection, endpoint: &ZenEndpoint) -> VoloResult<i64> {
 }
 
 pub fn upsert(db: &Db, endpoint: &ZenEndpoint) -> VoloResult<i64> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     upsert_tx(&conn, endpoint)
 }
 
@@ -160,7 +160,7 @@ pub fn insert_only_tx(conn: &Connection, endpoint: &ZenEndpoint) -> VoloResult<(
 }
 
 pub fn insert_only(db: &Db, endpoint: &ZenEndpoint) -> VoloResult<(i64, bool)> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     insert_only_tx(&conn, endpoint)
 }
 
@@ -182,7 +182,7 @@ pub fn list_tx(conn: &Connection) -> VoloResult<Vec<ZenEndpoint>> {
 }
 
 pub fn list(db: &Db) -> VoloResult<Vec<ZenEndpoint>> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     list_tx(&conn)
 }
 
@@ -204,7 +204,7 @@ pub fn list_for_machine_tx(conn: &Connection, machine_id: i64) -> VoloResult<Vec
 }
 
 pub fn list_for_machine(db: &Db, machine_id: i64) -> VoloResult<Vec<ZenEndpoint>> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     list_for_machine_tx(&conn, machine_id)
 }
 
@@ -226,7 +226,7 @@ pub fn get_tx(conn: &Connection, endpoint_id: i64) -> VoloResult<Option<ZenEndpo
 }
 
 pub fn get(db: &Db, endpoint_id: i64) -> VoloResult<Option<ZenEndpoint>> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     get_tx(&conn, endpoint_id)
 }
 
@@ -239,7 +239,7 @@ pub fn delete_tx(conn: &Connection, endpoint_id: i64) -> VoloResult<()> {
 }
 
 pub fn delete(db: &Db, endpoint_id: i64) -> VoloResult<()> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     delete_tx(&conn, endpoint_id)
 }
 
@@ -300,7 +300,7 @@ pub fn update_gc_settings(
     gc_lightweight_interval_seconds: i64,
     cache_max_duration_seconds: i64,
 ) -> VoloResult<()> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     update_gc_settings_tx(
         &conn,
         endpoint_id,
@@ -338,7 +338,7 @@ pub fn update_service_account(
     username: Option<&str>,
     cred_alias: Option<&str>,
 ) -> VoloResult<()> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     update_service_account_tx(&conn, endpoint_id, username, cred_alias)
 }
 

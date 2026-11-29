@@ -27,7 +27,7 @@ pub mod zen_cache_stats;
 pub mod zen_endpoints;
 pub mod zen_probes;
 
-pub use connection::{open, open_in_memory, Db};
+pub use connection::{lock_db, open, open_in_memory, Db};
 pub use credentials::{CredentialKind, CredentialRecord};
 pub use driver_cache_snapshots::DriverCacheSnapshot;
 pub use health_check_runs::HealthCheckRow;

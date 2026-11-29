@@ -32,7 +32,7 @@ pub struct UeInstall {
 }
 
 pub fn upsert(db: &Db, install: &UeInstall) -> VoloResult<i64> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     conn.execute(
         "INSERT INTO machine_ue_installs (
             machine_id, version, install_path, is_primary,
@@ -67,7 +67,7 @@ pub fn upsert(db: &Db, install: &UeInstall) -> VoloResult<i64> {
 }
 
 pub fn list_for_machine(db: &Db, machine_id: i64) -> VoloResult<Vec<UeInstall>> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let mut stmt = conn.prepare(
         "SELECT id, machine_id, version, install_path, is_primary,
                 zen_cli_intree_path, zen_cli_intree_version, zen_cli_intree_sha256,
@@ -92,7 +92,7 @@ pub fn find(
     ue_minor: i64,
 ) -> VoloResult<Option<UeInstall>> {
     let version = format!("{ue_major}.{ue_minor}");
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let mut stmt = conn.prepare(
         "SELECT id, machine_id, version, install_path, is_primary,
                 zen_cli_intree_path, zen_cli_intree_version, zen_cli_intree_sha256,
@@ -108,7 +108,7 @@ pub fn find(
 }
 
 pub fn delete_for_machine(db: &Db, machine_id: i64) -> VoloResult<()> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     conn.execute(
         "DELETE FROM machine_ue_installs WHERE machine_id = ?",
         params![machine_id],

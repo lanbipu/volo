@@ -3,12 +3,22 @@
 //! Profiles are transport configuration consumed by `vpcal capture session`,
 //! so they belong in the native app data directory rather than WebView storage.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::{fs, path::PathBuf};
 
 use base64::Engine;
 use serde::Serialize;
 use serde_json::Value;
 use tauri::{AppHandle, Manager};
+
+use super::process_tree;
+
+static PROBE_SEQ: AtomicU64 = AtomicU64::new(0);
+
+fn unique_probe_suffix() -> String {
+    let seq = PROBE_SEQ.fetch_add(1, Ordering::Relaxed);
+    format!("{}-{seq}", std::process::id())
+}
 
 fn last_json_line(output: &str) -> Option<Value> {
     output
@@ -40,9 +50,9 @@ fn structured_error(stdout: &str, stderr: &str) -> String {
 /// whose real Python worker runs as a *child*; terminating only the immediate
 /// process (`kill_on_drop`) would orphan that worker — and a capture probe's
 /// worker still holds the DeckLink card open, so the card would stay occupied
-/// until it is killed by hand or the machine reboots. On Windows we walk the
-/// tree with `taskkill /T`; `kill_on_drop` remains a backstop for the immediate
-/// child on every platform.
+/// until it is killed by hand or the machine reboots. On Unix we isolate into
+/// a process group and signal with `killpg(pgid, SIGKILL)`; on Windows we bind
+/// to a Job Object (`KILL_ON_JOB_CLOSE`) and also invoke `taskkill /F /T`.
 async fn run_sidecar_bounded(
     mut base: std::process::Command,
     timeout: std::time::Duration,
@@ -51,26 +61,25 @@ async fn run_sidecar_bounded(
     base.stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
     let mut command = tokio::process::Command::from(base);
+    process_tree::configure_process_group(&mut command);
     command.kill_on_drop(true);
     let child = command
         .spawn()
         .map_err(|e| format!("启动 vpcal 失败: {e}"))?;
     let pid = child.id();
+    let mut tree_guard = process_tree::attach_child(&child);
     tokio::select! {
         result = child.wait_with_output() => {
+            drop(tree_guard);
             result.map_err(|e| format!("等待 vpcal 结束失败: {e}"))
         }
         _ = tokio::time::sleep(timeout) => {
             // The wait_with_output future is not dropped until this arm returns,
-            // so the bootloader (the taskkill parent PID) is still alive here.
-            #[cfg(windows)]
-            if let Some(pid) = pid {
-                let _ = std::process::Command::new("taskkill")
-                    .args(["/F", "/T", "/PID", &pid.to_string()])
-                    .output();
+            // so the bootloader (process-group leader / taskkill parent PID) is
+            // still alive here.
+            if !tree_guard.terminate_and_close() {
+                process_tree::kill_process_tree_async(pid).await;
             }
-            #[cfg(not(windows))]
-            let _ = pid;
             Err(timeout_msg.to_string())
         }
     }
@@ -252,7 +261,7 @@ pub async fn probe_video_source(
         .path()
         .app_cache_dir()
         .map_err(|e| format!("无法定位 app cache 目录: {e}"))?
-        .join(format!("video-probe-{}", std::process::id()));
+        .join(format!("video-probe-{}", unique_probe_suffix()));
     let _ = fs::remove_dir_all(&probe_dir);
     fs::create_dir_all(&probe_dir).map_err(|e| format!("创建视频探测目录失败: {e}"))?;
     let mut args: Vec<String> = vec![
@@ -346,34 +355,43 @@ pub async fn probe_tracking_source(
         .app_cache_dir()
         .map_err(|e| format!("无法定位 app cache 目录: {e}"))?;
     fs::create_dir_all(&dir).map_err(|e| format!("创建追踪探测目录失败: {e}"))?;
-    let out = dir.join(format!("tracking-probe-{}.jsonl", std::process::id()));
+    let out = dir.join(format!("tracking-probe-{}.jsonl", unique_probe_suffix()));
     let _ = fs::remove_file(&out);
-    let out_for_task = out.clone();
-    let output = tokio::task::spawn_blocking(move || {
-        let args = vec![
-            "capture".into(),
-            "track".into(),
-            "--protocol".into(),
-            protocol,
-            "--host".into(),
-            host,
-            "--port".into(),
-            port.to_string(),
-            "--duration".into(),
-            "2".into(),
-            "--max-packets".into(),
-            "30".into(),
-            "--out".into(),
-            out_for_task.to_string_lossy().into_owned(),
-            "--output".into(),
-            "json".into(),
-        ];
-        super::sidecars::sidecar_command(exe).args(args).output()
-    })
+    let args = vec![
+        "capture".into(),
+        "track".into(),
+        "--protocol".into(),
+        protocol,
+        "--host".into(),
+        host,
+        "--port".into(),
+        port.to_string(),
+        "--duration".into(),
+        "2".into(),
+        "--max-packets".into(),
+        "30".into(),
+        "--out".into(),
+        out.to_string_lossy().into_owned(),
+        "--output".into(),
+        "json".into(),
+    ];
+    let mut base = super::sidecars::sidecar_command(exe);
+    base.args(&args);
+    let output = match run_sidecar_bounded(
+        base,
+        std::time::Duration::from_secs(15),
+        "追踪探测超时（请检查端口占用或网络状态）",
+    )
     .await
-    .map_err(|e| format!("追踪探测任务失败: {e}"))?
-    .map_err(|e| format!("启动 vpcal 追踪探测失败: {e}"))?;
+    {
+        Ok(output) => output,
+        Err(msg) => {
+            let _ = fs::remove_file(&out);
+            return Err(msg);
+        }
+    };
     if !output.status.success() {
+        let _ = fs::remove_file(&out);
         let stderr = String::from_utf8_lossy(&output.stderr);
         let stdout = String::from_utf8_lossy(&output.stdout);
         let detail = if stderr.trim().is_empty() {
@@ -387,7 +405,13 @@ pub async fn probe_tracking_source(
             detail.to_string()
         });
     }
-    let lines = fs::read_to_string(&out).map_err(|e| format!("读取追踪探测结果失败: {e}"))?;
+    let lines = match fs::read_to_string(&out) {
+        Ok(s) => s,
+        Err(e) => {
+            let _ = fs::remove_file(&out);
+            return Err(format!("读取追踪探测结果失败: {e}"));
+        }
+    };
     let parsed: Vec<Value> = lines
         .lines()
         .filter_map(|line| serde_json::from_str(line).ok())

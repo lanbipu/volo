@@ -411,6 +411,33 @@ pub fn run() {
             commands::output::output_play_sequence,
             commands::output::output_sequence_abort,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            // Only hook `RunEvent::Exit` (NEVER `ExitRequested`, which can be
+            // prevented by an unsaved-work dialog or cancel handler). Cancel
+            // all streaming sidecars and active mesh-vba jobs before the host
+            // tears down so no orphan worker holds DeckLink/UDP/CPU resources.
+            if let tauri::RunEvent::Exit = event {
+                let app_handle = app.clone();
+                tauri::async_runtime::block_on(async move {
+                    let grace = std::time::Duration::from_secs(2);
+                    let jobs_fut = async {
+                        if let Some(jobs) =
+                            app_handle.try_state::<commands::mesh_visual::MeshVisualJobRegistry>()
+                        {
+                            let _ = jobs.shutdown_all(grace).await;
+                        }
+                    };
+                    let streams_fut = async {
+                        if let Some(streams) = app_handle
+                            .try_state::<commands::sidecar_stream::SidecarStreamRegistry>()
+                        {
+                            let _ = streams.shutdown_all(grace).await;
+                        }
+                    };
+                    tokio::join!(jobs_fut, streams_fut);
+                });
+            }
+        });
 }

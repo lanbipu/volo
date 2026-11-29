@@ -46,7 +46,7 @@ pub struct CredentialRecord {
 }
 
 pub fn insert(db: &Db, cred: &CredentialRecord) -> VoloResult<i64> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     conn.execute(
         "INSERT INTO credentials (alias, kind, username) VALUES (?, ?, ?)",
         params![cred.alias, cred.kind.as_sql(), cred.username],
@@ -55,7 +55,7 @@ pub fn insert(db: &Db, cred: &CredentialRecord) -> VoloResult<i64> {
 }
 
 pub fn list_all(db: &Db) -> VoloResult<Vec<CredentialRecord>> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let mut stmt = conn.prepare(
         "SELECT id, alias, kind, username FROM credentials ORDER BY alias",
     )?;
@@ -75,7 +75,7 @@ pub fn list_all(db: &Db) -> VoloResult<Vec<CredentialRecord>> {
 }
 
 pub fn find_by_alias(db: &Db, alias: &str) -> VoloResult<Option<CredentialRecord>> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let mut stmt = conn.prepare(
         "SELECT id, alias, kind, username FROM credentials WHERE alias = ?",
     )?;
@@ -93,7 +93,7 @@ pub fn find_by_alias(db: &Db, alias: &str) -> VoloResult<Option<CredentialRecord
 }
 
 pub fn delete_by_alias(db: &Db, alias: &str) -> VoloResult<()> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     conn.execute("DELETE FROM credentials WHERE alias = ?", params![alias])?;
     Ok(())
 }

@@ -6,7 +6,9 @@ import logging
 import math
 import os
 import signal
+import stat
 import sys
+import threading
 import time
 from typing import Any, TextIO
 
@@ -369,6 +371,11 @@ def _dispatch(args: argparse.Namespace, fmt: str, request_id: str, timestamp: st
             raise
         sim = run_cmd.make_simulator(source, emitters, clock, rate=rate, fail_fast=False)
         is_interrupted = _install_sigint(sim)
+        # Finite track/fbx playback without --loop terminates naturally when its
+        # source exhausts; only treat it as unbounded when --loop is enabled.
+        # Under Volo streaming (VOLO_EXIT_ON_STDIN_EOF=1), the watcher is always armed.
+        unbounded = (max_ticks is None) and (args.source not in ("track", "fbx") or bool(args.loop))
+        _install_stdin_eof_watcher(sim, unbounded=unbounded)
         if fmt == "ndjson":
             writer = render.NdjsonWriter(sys.stdout, request_id=request_id, timestamp=timestamp)
         elif fmt == "text" and sys.stderr.isatty():
@@ -408,6 +415,52 @@ def _install_sigint(sim: Simulator):  # returns Callable[[], bool] with .exit_co
     is_interrupted.exit_code = exit_code  # type: ignore[attr-defined]
 
     return is_interrupted
+
+
+def _stdin_is_pipe() -> bool:
+    try:
+        if sys.stdin is None or sys.stdin.closed or sys.stdin.isatty():
+            return False
+        if os.name == "nt":
+            import ctypes
+
+            STD_INPUT_HANDLE = -10
+            FILE_TYPE_PIPE = 0x0003
+            kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+            handle = kernel32.GetStdHandle(STD_INPUT_HANDLE)
+            if handle in (0, -1, None):
+                return False
+            return int(kernel32.GetFileType(handle)) == FILE_TYPE_PIPE
+        return stat.S_ISFIFO(os.fstat(sys.stdin.fileno()).st_mode)
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def _install_stdin_eof_watcher(sim: Simulator, *, unbounded: bool) -> None:
+    """Stop `sim` cleanly when a streaming host closes stdin (cancel or crash).
+
+    Only active when stdin is a live pipe (not a TTY and not `/dev/null`) AND
+    either the run is unbounded (`--duration` omitted) or the host explicitly
+    opted in via `VOLO_EXIT_ON_STDIN_EOF=1`. Plain CLI/CI runs with
+    `--duration` and `/dev/null` stdin are unaffected.
+    """
+    explicit = os.environ.get("VOLO_EXIT_ON_STDIN_EOF") == "1"
+    if not (unbounded or explicit):
+        return
+    if not _stdin_is_pipe():
+        return
+
+    def _watch() -> None:
+        try:
+            while True:
+                chunk = sys.stdin.read(1024)
+                if not chunk:
+                    break
+        except Exception:
+            pass
+        sim.stop()
+
+    threading.Thread(target=_watch, name="tracksim-stdin-eof", daemon=True).start()
 
 
 def _validate_duration(value: float | None) -> None:

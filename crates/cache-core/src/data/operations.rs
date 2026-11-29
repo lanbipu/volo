@@ -8,7 +8,7 @@ pub fn start(db: &Db, action_type: &str, target_machines: &[i64]) -> VoloResult<
     let target_json = serde_json::to_string(target_machines).map_err(|e| {
         VoloError::OperationFailed(format!("serialize target_machines: {}", e))
     })?;
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     conn.execute(
         "INSERT INTO operations (action_type, target_machines, status)
          VALUES (?, ?, 'running')",
@@ -18,7 +18,7 @@ pub fn start(db: &Db, action_type: &str, target_machines: &[i64]) -> VoloResult<
 }
 
 pub fn finish(db: &Db, id: i64, status: &str, log_text: Option<&str>) -> VoloResult<()> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     conn.execute(
         "UPDATE operations
          SET status = ?, finished_at = CURRENT_TIMESTAMP, log_text = COALESCE(?, log_text)
@@ -39,7 +39,7 @@ pub fn finish(db: &Db, id: i64, status: &str, log_text: Option<&str>) -> VoloRes
 /// caps under 30 minutes in practice); anything older is almost certainly
 /// stale. Returns the number of rows updated.
 pub fn sweep_running(db: &Db, older_than_seconds: i64) -> VoloResult<i64> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let changed = conn.execute(
         "UPDATE operations
          SET status = 'interrupted',

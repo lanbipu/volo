@@ -128,29 +128,77 @@ fn host_for(db: &Db, machine_id: i64) -> VoloResult<String> {
 }
 
 /// Source SMB credential for a deploy distribution step. The targets mount the
-/// shared-cache share created by `CreateSmbShare` on
-/// `shared_cache.server_machine_id`: a Mode B (managed) share's svc password is
-/// read from the SecretStore under the deterministic alias `CreateSmbShare`
-/// wrote; a Mode A (open) share needs no credential. Derived from the plan's own
-/// share spec (not a DB share lookup), so a same-run open share that was never
-/// persisted to `share_configs` still distributes.
-fn deploy_source_smb(db: &Db, plan: &DeployPlan) -> VoloResult<(Option<String>, Option<String>)> {
+/// shared-cache share on `shared_cache.server_machine_id`:
+/// - Mode A (open) share needs no credential.
+/// - Mode B (managed) share first consults the registered `share_configs` row
+///   for `(server_machine_id, share_name)` so existing DB rows (including
+///   legacy hostname/IP/CLI aliases and custom service usernames) resolve
+///   seamlessly. When no DB row exists yet (e.g., an out-of-band share), it
+///   falls back across the canonical `machine.uid` alias and legacy formats.
+fn resolve_deploy_source_smb(
+    db: &Db,
+    plan: &DeployPlan,
+    store: &crate::core::secrets::SecretStore,
+) -> VoloResult<(Option<String>, Option<String>)> {
     match plan.shared_cache.mode.as_str() {
         "b" | "B" => {
-            let server_host = host_for(db, plan.shared_cache.server_machine_id)?;
-            let alias = format!("UECM:share:{}:ddc-svc", server_host);
-            let pass = crate::core::secrets::SecretStore::from_config()?
-                .get(&alias)?
+            let server_machine = data_machines::find_by_id(db, plan.shared_cache.server_machine_id)?
                 .ok_or_else(|| {
-                    VoloError::OperationFailed(format!(
-                        "Mode B share secret '{alias}' missing from the SecretStore; \
-                         re-run the share-creation step"
+                    VoloError::InvalidInput(format!(
+                        "machine {} not found",
+                        plan.shared_cache.server_machine_id
                     ))
                 })?;
-            Ok((Some("ddc-svc".to_string()), Some(pass)))
+
+            // 1. Prefer the persisted share_configs row's credential_alias + credentials.username.
+            // If a managed DB row explicitly records an alias, fail loudly when its secret is
+            // absent rather than silently falling through to a stale legacy alias.
+            let db_share = share_configs::find_by_host(db, plan.shared_cache.server_machine_id)?
+                .into_iter()
+                .find(|s| {
+                    s.mode == ShareMode::Managed
+                        && s.share_name.eq_ignore_ascii_case(&plan.shared_cache.share_name)
+                });
+            if let Some(alias) = db_share.and_then(|s| s.credential_alias) {
+                let pass = store.get(&alias)?.ok_or_else(|| {
+                    VoloError::OperationFailed(format!(
+                        "Mode B share secret '{alias}' registered for share '{}' is missing from \
+                         the SecretStore; re-run the share-creation step",
+                        plan.shared_cache.share_name
+                    ))
+                })?;
+                let user = data_creds::find_by_alias(db, &alias)?
+                    .map(|c| c.username)
+                    .unwrap_or_else(|| "ddc-svc".to_string());
+                return Ok((Some(user), Some(pass)));
+            }
+
+            // 2. Fallback across canonical uid alias and legacy alias patterns.
+            let candidates = crate::core::secrets::share_secret_candidate_aliases(
+                &server_machine,
+                &plan.shared_cache.share_name,
+                "ddc-svc",
+            );
+            if let Some((alias, pass)) = store.get_first(&candidates)? {
+                let user = data_creds::find_by_alias(db, &alias)?
+                    .map(|c| c.username)
+                    .unwrap_or_else(|| "ddc-svc".to_string());
+                return Ok((Some(user), Some(pass)));
+            }
+
+            let expected = crate::core::secrets::share_secret_alias(&server_machine, "ddc-svc");
+            Err(VoloError::OperationFailed(format!(
+                "Mode B share secret '{expected}' missing from the SecretStore; \
+                 re-run the share-creation step"
+            )))
         }
         _ => Ok((None, None)), // Mode A (open) share — anonymous mount, no credential
     }
+}
+
+fn deploy_source_smb(db: &Db, plan: &DeployPlan) -> VoloResult<(Option<String>, Option<String>)> {
+    let store = crate::core::secrets::SecretStore::from_config()?;
+    resolve_deploy_source_smb(db, plan, &store)
 }
 
 fn project_root_for(db: &Db, project_id: i64, machine_id: i64) -> VoloResult<String> {
@@ -301,13 +349,20 @@ fn execute_one(
                         op_pass,
                     )?;
                     // Persist the generated svc credential + share row so a later
-                    // DistributeDdcPak/Pso (which resolves the source SMB credential
-                    // from the registered share via resolve_source_smb) can mount
-                    // this managed share. Mirrors `share create --mode b`. Without
-                    // this a one-click deploy that creates the share AND distributes
-                    // would hit "source host has no registered share".
-                    let server_host = host_for(db, plan.shared_cache.server_machine_id)?;
-                    let alias = format!("UECM:share:{}:ddc-svc", server_host);
+                    // DistributeDdcPak (and GUI/CLI share commands) resolves the
+                    // same canonical alias. Replaces any prior row for this share
+                    // so Mode A -> Mode B or legacy-alias -> canonical-alias stays
+                    // in sync with the rotated password.
+                    let server_machine =
+                        data_machines::find_by_id(db, plan.shared_cache.server_machine_id)?
+                            .ok_or_else(|| {
+                                VoloError::InvalidInput(format!(
+                                    "machine {} not found",
+                                    plan.shared_cache.server_machine_id
+                                ))
+                            })?;
+                    let alias =
+                        crate::core::secrets::share_secret_alias(&server_machine, "ddc-svc");
                     crate::core::secrets::SecretStore::from_config()?.put(&alias, &svc_pass)?;
                     if data_creds::find_by_alias(db, &alias)?.is_none() {
                         data_creds::insert(
@@ -320,23 +375,31 @@ fn execute_one(
                             },
                         )?;
                     }
-                    let already = share_configs::find_by_host(db, plan.shared_cache.server_machine_id)?
-                        .into_iter()
-                        .any(|s| s.share_name == plan.shared_cache.share_name);
-                    if !already {
-                        share_configs::insert(
-                            db,
-                            &ShareConfig {
-                                id: None,
-                                host_machine_id: plan.shared_cache.server_machine_id,
-                                share_name: plan.shared_cache.share_name.clone(),
-                                unc_path: r.unc_path.clone(),
-                                local_path: plan.shared_cache.server_path.clone(),
-                                mode: ShareMode::Managed,
-                                credential_alias: Some(alias),
-                            },
-                        )?;
+                    for existing in share_configs::find_by_host(
+                        db,
+                        plan.shared_cache.server_machine_id,
+                    )?
+                    .into_iter()
+                    .filter(|s| {
+                        s.share_name
+                            .eq_ignore_ascii_case(&plan.shared_cache.share_name)
+                    }) {
+                        if let Some(existing_id) = existing.id {
+                            share_configs::delete(db, existing_id)?;
+                        }
                     }
+                    share_configs::insert(
+                        db,
+                        &ShareConfig {
+                            id: None,
+                            host_machine_id: plan.shared_cache.server_machine_id,
+                            share_name: plan.shared_cache.share_name.clone(),
+                            unc_path: r.unc_path.clone(),
+                            local_path: plan.shared_cache.server_path.clone(),
+                            mode: ShareMode::Managed,
+                            credential_alias: Some(alias),
+                        },
+                    )?;
                     r
                 }
                 other => {
@@ -758,5 +821,91 @@ mod tests {
             .unwrap()
         });
         assert_eq!(result.unwrap(), 42);
+    }
+
+    #[test]
+    fn resolve_deploy_source_smb_handles_db_row_canonical_uid_and_legacy_aliases() {
+        let db = crate::data::open_in_memory().unwrap();
+        {
+            let mut conn = crate::data::lock_db(&db).unwrap();
+            crate::data::schema::migrate(&mut conn).unwrap();
+        }
+        let mut server = crate::data::Machine::new("RazerPC", "192.168.10.22");
+        server.uid = Some("uid-razer-001".into());
+        let server_id = data_machines::insert(&db, &server).unwrap();
+
+        let mut plan = baseline_plan();
+        plan.shared_cache.server_machine_id = server_id;
+        plan.shared_cache.share_name = "DDC".into();
+        plan.shared_cache.mode = "b".into();
+
+        // Case 1: Existing DB row with legacy hostname alias & custom svc username
+        // (simulates pre-unification SQLite state on existing machines).
+        let tmp1 = tempfile::tempdir().unwrap();
+        let store1 = crate::core::secrets::SecretStore::from_dir(tmp1.path().to_path_buf());
+        let legacy_alias = "UECM:share:RazerPC:custom-svc";
+        store1.put(legacy_alias, "legacy-pass").unwrap();
+        data_creds::insert(
+            &db,
+            &CredentialRecord {
+                id: None,
+                alias: legacy_alias.into(),
+                kind: CredentialKind::Share,
+                username: "custom-svc".into(),
+            },
+        )
+        .unwrap();
+        let row_id = share_configs::insert(
+            &db,
+            &ShareConfig {
+                id: None,
+                host_machine_id: server_id,
+                share_name: "DDC".into(),
+                unc_path: "\\\\192.168.10.22\\DDC".into(),
+                local_path: "D:\\DDC".into(),
+                mode: ShareMode::Managed,
+                credential_alias: Some(legacy_alias.into()),
+            },
+        )
+        .unwrap();
+        let (u, p) = resolve_deploy_source_smb(&db, &plan, &store1).unwrap();
+        assert_eq!(u.as_deref(), Some("custom-svc"));
+        assert_eq!(p.as_deref(), Some("legacy-pass"));
+
+        // Case 1b: Existing managed DB row whose alias is missing from SecretStore
+        // must fail explicitly rather than falling through to a stale legacy alias.
+        let tmp_miss = tempfile::tempdir().unwrap();
+        let store_miss = crate::core::secrets::SecretStore::from_dir(tmp_miss.path().to_path_buf());
+        store_miss
+            .put("share-192.168.10.22-DDC", "stale-fallback-pass")
+            .unwrap();
+        let miss_err = resolve_deploy_source_smb(&db, &plan, &store_miss)
+            .expect_err("missing registered alias must fail loudly");
+        assert!(
+            miss_err.to_string().contains(legacy_alias),
+            "error should name missing registered alias: {miss_err}"
+        );
+
+        // Case 2: No DB row — fallback reads canonical uid alias written by unified CLI/GUI.
+        share_configs::delete(&db, row_id).unwrap();
+        let tmp2 = tempfile::tempdir().unwrap();
+        let store2 = crate::core::secrets::SecretStore::from_dir(tmp2.path().to_path_buf());
+        let canonical = crate::core::secrets::share_secret_alias(&server, "ddc-svc");
+        store2.put(&canonical, "uid-pass").unwrap();
+        let (u2, p2) = resolve_deploy_source_smb(&db, &plan, &store2).unwrap();
+        assert_eq!(u2.as_deref(), Some("ddc-svc"));
+        assert_eq!(p2.as_deref(), Some("uid-pass"));
+
+        // Case 3: No DB row — fallback reads legacy CLI `share-{ip}-{share}` alias.
+        let tmp3 = tempfile::tempdir().unwrap();
+        let store3 = crate::core::secrets::SecretStore::from_dir(tmp3.path().to_path_buf());
+        store3.put("share-192.168.10.22-DDC", "cli-legacy-pass").unwrap();
+        let (u3, p3) = resolve_deploy_source_smb(&db, &plan, &store3).unwrap();
+        assert_eq!(u3.as_deref(), Some("ddc-svc"));
+        assert_eq!(p3.as_deref(), Some("cli-legacy-pass"));
+
+        // Case 4: Mode A requires no credential.
+        plan.shared_cache.mode = "a".into();
+        assert_eq!(resolve_deploy_source_smb(&db, &plan, &store3).unwrap(), (None, None));
     }
 }

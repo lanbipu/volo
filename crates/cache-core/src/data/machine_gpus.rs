@@ -45,7 +45,7 @@ pub struct GpuInfo {
 }
 
 pub fn insert(db: &Db, gpu: &GpuInfo) -> VoloResult<i64> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     conn.execute(
         "INSERT INTO machine_gpus (machine_id, gpu_model, driver_version, vendor, vram_mb)
          VALUES (?, ?, ?, ?, ?)",
@@ -61,7 +61,7 @@ pub fn insert(db: &Db, gpu: &GpuInfo) -> VoloResult<i64> {
 }
 
 pub fn list_for_machine(db: &Db, machine_id: i64) -> VoloResult<Vec<GpuInfo>> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let mut stmt = conn.prepare(
         "SELECT id, machine_id, gpu_model, driver_version, vendor, vram_mb
          FROM machine_gpus WHERE machine_id = ? ORDER BY id",
@@ -84,7 +84,7 @@ pub fn list_for_machine(db: &Db, machine_id: i64) -> VoloResult<Vec<GpuInfo>> {
 }
 
 pub fn replace_for_machine(db: &Db, machine_id: i64, gpus: &[GpuInfo]) -> VoloResult<()> {
-    let mut conn = db.lock().unwrap();
+    let mut conn = crate::data::lock_db(db)?;
     let tx = conn.transaction()?;
     tx.execute("DELETE FROM machine_gpus WHERE machine_id = ?", params![machine_id])?;
     for gpu in gpus {

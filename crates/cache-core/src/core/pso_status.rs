@@ -99,7 +99,7 @@ fn status_for_machine(db: &Db, project_id: i64, machine_id: i64) -> VoloResult<P
 }
 
 fn latest_green_run(db: &Db, project_id: i64, machine_id: i64) -> VoloResult<Option<GreenRun>> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let mut stmt = conn.prepare(
         "SELECT id, project_id, machine_id, started_at, duration_secs
          FROM pso_warmup_runs

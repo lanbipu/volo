@@ -21,7 +21,7 @@ pub struct ZenCacheStats {
 }
 
 pub fn insert(db: &Db, stats: &ZenCacheStats) -> VoloResult<i64> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     conn.execute(
         "INSERT INTO zen_cache_stats (
             endpoint_id, sampled_at, cache_hit_ratio,
@@ -44,7 +44,7 @@ pub fn insert(db: &Db, stats: &ZenCacheStats) -> VoloResult<i64> {
 }
 
 pub fn list(db: &Db) -> VoloResult<Vec<ZenCacheStats>> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let mut stmt = conn.prepare(
         "SELECT id, endpoint_id, sampled_at, cache_hit_ratio,
                 cache_disk_size_bytes, cache_memory_size_bytes,
@@ -60,7 +60,7 @@ pub fn list(db: &Db) -> VoloResult<Vec<ZenCacheStats>> {
 }
 
 pub fn list_recent(db: &Db, endpoint_id: i64, limit: i64) -> VoloResult<Vec<ZenCacheStats>> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let mut stmt = conn.prepare(
         "SELECT id, endpoint_id, sampled_at, cache_hit_ratio,
                 cache_disk_size_bytes, cache_memory_size_bytes,
@@ -78,7 +78,7 @@ pub fn list_recent(db: &Db, endpoint_id: i64, limit: i64) -> VoloResult<Vec<ZenC
 }
 
 pub fn get(db: &Db, stats_id: i64) -> VoloResult<Option<ZenCacheStats>> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     let mut stmt = conn.prepare(
         "SELECT id, endpoint_id, sampled_at, cache_hit_ratio,
                 cache_disk_size_bytes, cache_memory_size_bytes,
@@ -94,7 +94,7 @@ pub fn get(db: &Db, stats_id: i64) -> VoloResult<Option<ZenCacheStats>> {
 }
 
 pub fn delete(db: &Db, stats_id: i64) -> VoloResult<()> {
-    let conn = db.lock().unwrap();
+    let conn = crate::data::lock_db(db)?;
     conn.execute(
         "DELETE FROM zen_cache_stats WHERE id = ?",
         params![stats_id],
