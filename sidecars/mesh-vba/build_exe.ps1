@@ -1,10 +1,10 @@
-# Build a single-file Windows x86_64 executable with PyInstaller.
+﻿# Build a single-file Windows x86_64 executable with PyInstaller.
 #
 # Usage: pwsh -File build_exe.ps1
 # Output: target\sidecar-vendor\windows-x86_64\lmt-vba-sidecar.exe
 #
-# The output platform dir must match crates/adapter-visual-ba/src/locate.rs
-# platform_dir() so the Rust locator finds the vendored binary.
+# The output platform dir must match `volo_shared::sidecar_locate::platform_dir()`
+# so the Rust locator finds the vendored binary.
 #
 # Mirror of build_exe.sh: uses the sidecar's own .venv (carrying the `dev`
 # extra, including pyinstaller>=6.0) and the same hidden-import flags.
@@ -29,10 +29,12 @@ $out = Join-Path $root 'target/sidecar-vendor/windows-x86_64'
 # Keep PyInstaller's intermediate build + spec out of the source tree.
 $work = Join-Path $PSScriptRoot 'build'
 
-# Re-runnable: clean stale outputs so a rebuild never picks up old graph state.
+# Re-runnable: clean stale outputs (including any prior --onedir dir) so a rebuild never picks up old state.
 if (Test-Path $work) { Remove-Item -Recurse -Force $work }
 $exe = Join-Path $out 'lmt-vba-sidecar.exe'
+$onedir = Join-Path $out 'lmt-vba-sidecar'
 if (Test-Path $exe) { Remove-Item -Force $exe }
+if (Test-Path $onedir) { Remove-Item -Recurse -Force $onedir }
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 New-Item -ItemType Directory -Force -Path $work | Out-Null
 
@@ -51,5 +53,8 @@ New-Item -ItemType Directory -Force -Path $work | Out-Null
     --collect-submodules lmt_vba_sidecar `
     --paths "$PSScriptRoot/src" `
     "$PSScriptRoot/src/lmt_vba_sidecar/__main__.py"
+
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+if (-not (Test-Path $exe)) { Write-Error "PyInstaller succeeded but expected output is missing: $exe" }
 
 Write-Host "Built: $exe"

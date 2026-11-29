@@ -31,7 +31,7 @@ def collect_diagnostics() -> dict:
         and hasattr(cv2, "aruco")
         and hasattr(cv2.aruco, "ArucoDetector")
     )
-    ndi_binding = importlib.util.find_spec("cyndilib") is not None
+    ndi_mod, ndi_error = _import_optional("cyndilib")
     decklink = importlib.util.find_spec("vpcal._vpcal_capture") is not None
     checks = {
         "python": {
@@ -57,7 +57,11 @@ def collect_diagnostics() -> dict:
             "required": True,
             **({"error": scipy_error} if scipy_error else {}),
         },
-        "capture_ndi": {"available": ndi_binding, "required": False},
+        "capture_ndi": {
+            "available": ndi_mod is not None,
+            "required": False,
+            **({"error": ndi_error} if ndi_error else {}),
+        },
         "capture_decklink": {"available": decklink, "required": False},
         "capture_uvc": {"available": True, "provider": "opencv", "required": False},
     }

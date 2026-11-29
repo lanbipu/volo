@@ -8,6 +8,7 @@ use std::sync::Mutex;
 
 use mesh_adapter_visual_ba::locate::locate_sidecar;
 use tempfile::tempdir;
+use volo_shared::sidecar_locate::{platform_dir, workspace_targets_from_current_exe};
 
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 
@@ -35,53 +36,55 @@ fn binary_filename() -> &'static str {
     }
 }
 
-fn platform_dir() -> &'static str {
-    if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
-        "windows-x86_64"
-    } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-        "darwin-arm64"
-    } else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
-        "darwin-x86_64"
-    } else {
-        "linux-x86_64"
-    }
-}
-
-/// Mirror locate.rs's compile-time workspace resolution: ALL ancestor `target/`
-/// dirs (nearest first — a git worktree nested in the main repo yields several),
-/// each contributing a (venv sidecar, vendored sidecar) candidate pair in the
-/// order locate_sidecar checks them.
+/// Mirror `volo_shared::sidecar_locate` workspace resolution: all ancestor
+/// workspace roots (from both `CARGO_MANIFEST_DIR` and `current_exe()`, covering
+/// nested worktrees and shared `CARGO_TARGET_DIR`), returning `(venv, onefile)`
+/// pairs. `stash_all` also stashes any `--onedir` directory next to `onefile`.
 fn compile_time_candidate_pairs() -> Vec<(PathBuf, PathBuf)> {
+    let mut seen = std::collections::HashSet::new();
+    let mut roots = Vec::new();
     let manifest = env!("CARGO_MANIFEST_DIR");
     let mut dir = PathBuf::from(manifest);
-    let mut out = Vec::new();
     while dir.pop() {
-        let target = dir.join("target");
-        if !target.is_dir() {
-            continue;
+        if dir.join("sidecars").is_dir() || dir.join("target").is_dir() {
+            if seen.insert(dir.clone()) {
+                roots.push(dir.clone());
+            }
         }
-        let venv_bin = if cfg!(windows) { "Scripts" } else { "bin" };
-        let venv = dir
-            .join("sidecars")
-            .join("mesh-vba")
-            .join(".venv")
-            .join(venv_bin)
-            .join(binary_filename());
-        let vendored = target
-            .join("sidecar-vendor")
-            .join(platform_dir())
-            .join(binary_filename());
-        out.push((venv, vendored));
     }
-    out
+    for target in workspace_targets_from_current_exe() {
+        if let Some(root) = target.parent() {
+            let root = root.to_path_buf();
+            if seen.insert(root.clone()) {
+                roots.push(root);
+            }
+        }
+    }
+    let venv_bin = if cfg!(windows) { "Scripts" } else { "bin" };
+    roots
+        .into_iter()
+        .map(|root| {
+            let venv = root
+                .join("sidecars")
+                .join("mesh-vba")
+                .join(".venv")
+                .join(venv_bin)
+                .join(binary_filename());
+            let vendored = root
+                .join("target")
+                .join("sidecar-vendor")
+                .join(platform_dir())
+                .join(binary_filename());
+            (venv, vendored)
+        })
+        .collect()
 }
 
-/// Rename `path` → `path.stashed` if it exists; returns the stashed path so the
-/// caller can restore it. Used to hide real workspace sidecar binaries (vendor /
-/// venv) so the locator's lower-precedence branches are exercised deterministically.
+/// Rename `path` → `path.stashed` if it exists (file or `--onedir` directory);
+/// returns the stashed path so the caller can restore it.
 fn stash(path: &std::path::Path) -> Option<PathBuf> {
     let stashed = path.with_extension("stashed");
-    if path.is_file() && fs::rename(path, &stashed).is_ok() {
+    if path.exists() && fs::rename(path, &stashed).is_ok() {
         Some(stashed)
     } else {
         None
@@ -94,15 +97,20 @@ fn unstash(path: &std::path::Path, stashed: Option<PathBuf>) {
     }
 }
 
-/// Stash every workspace sidecar candidate (all ancestors' venv + vendored) so
-/// the locator genuinely has nothing to resolve from the dev tree.
-fn stash_all(
-    pairs: &[(PathBuf, PathBuf)],
-) -> Vec<(PathBuf, Option<PathBuf>)> {
+/// Stash every workspace sidecar candidate (all ancestors' venv, `--onefile`,
+/// and `--onedir` dir) so the locator genuinely has nothing to resolve from
+/// the dev tree.
+fn stash_all(pairs: &[(PathBuf, PathBuf)]) -> Vec<(PathBuf, Option<PathBuf>)> {
     let mut out = Vec::new();
     for (venv, vendored) in pairs {
         out.push((venv.clone(), stash(venv)));
         out.push((vendored.clone(), stash(vendored)));
+        if let Some(parent) = vendored.parent() {
+            let onedir = parent.join("lmt-vba-sidecar");
+            if onedir != *vendored {
+                out.push((onedir.clone(), stash(&onedir)));
+            }
+        }
     }
     out
 }

@@ -7,6 +7,7 @@ description = "Visual photogrammetry (ChArUco + BA) adapter for LMT (M2)"
 
 [dependencies]
 mesh-core = { path = "../mesh-core" }
+volo-shared = { path = "../volo-shared" }
 nalgebra.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -14,6 +14,7 @@ pub mod error;
 pub mod exit_codes;
 pub mod manifest;
 pub mod schema;
+pub mod sidecar_locate;
 
 pub use envelope::{ApiError, Envelope, ErrorEnvelope};
 pub use error::{VoloError, VoloResult};

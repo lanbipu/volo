@@ -10,11 +10,14 @@
 //! deferred until the feature UIs are designed; the backend通路 just needs to be
 //! reachable, which this provides.
 //!
-//! Binary resolution (mirrors `mesh-adapter-visual-ba::locate`):
-//!   1. env override `VOLO_<SIDECAR>_SIDECAR_PATH` (e.g. `VOLO_VPCAL_SIDECAR_PATH`)
-//!   2. workspace-relative editable venv `sidecars/<name>/.venv/{bin,Scripts}/<cli>`
-//!   3. workspace `target/sidecar-vendor/<platform>/<cli>` (PyInstaller vendor)
-//!   4. `current_exe()`-relative `sidecar-vendor/<platform>/<cli>` (packaged)
+//! Binary resolution is delegated to `volo_shared::sidecar_locate::locate`
+//! (shared across `mesh-adapter-visual-ba` and `src-tauri`):
+//!   - env override `VOLO_<SIDECAR>_SIDECAR_PATH` (e.g. `VOLO_VPCAL_SIDECAR_PATH`)
+//!   - release builds: `current_exe()`-relative packaged `sidecar-vendor/<platform>/`
+//!     first (including macOS `.app/Contents/Resources/` and Linux `/usr/lib/<pkg>/`),
+//!     never escaping to compile-time `CARGO_MANIFEST_DIR`
+//!   - dev/debug builds: workspace editable venv `sidecars/<name>/.venv/{bin,Scripts}/<cli>`,
+//!     then workspace `target/sidecar-vendor/<platform>/`, then `current_exe()`-relative
 
 use std::ffi::OsStr;
 use std::path::PathBuf;
@@ -22,6 +25,7 @@ use std::process::Command;
 
 use serde::Serialize;
 use volo_shared::error::{VoloError, VoloResult};
+use volo_shared::sidecar_locate::{locate as locate_shared, SidecarSpec};
 
 /// The two argv-based sidecars this bridge can spawn. Kept as an explicit enum
 /// (not a free-form string) so the frontend can't ask us to exec an arbitrary
@@ -43,128 +47,33 @@ impl Sidecar {
         }
     }
 
-    /// Sidecar package dir name under `sidecars/` and the console-script binary
-    /// name (they are the same for both).
-    fn cli_name(self) -> &'static str {
+    fn spec(self) -> SidecarSpec {
         match self {
-            Sidecar::Vpcal => "vpcal",
-            Sidecar::Tracksim => "tracksim",
+            Sidecar::Vpcal => SidecarSpec {
+                env_override: "VOLO_VPCAL_SIDECAR_PATH",
+                package_dir: "vpcal",
+                binary_name: "vpcal",
+                allow_path_env: None,
+            },
+            Sidecar::Tracksim => SidecarSpec {
+                env_override: "VOLO_TRACKSIM_SIDECAR_PATH",
+                package_dir: "tracksim",
+                binary_name: "tracksim",
+                allow_path_env: None,
+            },
         }
     }
-
-    /// `VOLO_VPCAL_SIDECAR_PATH` / `VOLO_TRACKSIM_SIDECAR_PATH`.
-    fn env_override(self) -> &'static str {
-        match self {
-            Sidecar::Vpcal => "VOLO_VPCAL_SIDECAR_PATH",
-            Sidecar::Tracksim => "VOLO_TRACKSIM_SIDECAR_PATH",
-        }
-    }
-}
-
-/// PyInstaller vendor platform dir, identical to
-/// `mesh-adapter-visual-ba::locate::platform_dir` so all three sidecars share
-/// one `target/sidecar-vendor/<platform>/` layout.
-fn platform_dir() -> &'static str {
-    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
-    {
-        "windows-x86_64"
-    }
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    {
-        "darwin-arm64"
-    }
-    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
-    {
-        "darwin-x86_64"
-    }
-    #[cfg(target_os = "linux")]
-    {
-        "linux-x86_64"
-    }
-}
-
-fn binary_filename(cli: &str) -> String {
-    if cfg!(windows) {
-        format!("{cli}.exe")
-    } else {
-        cli.to_string()
-    }
-}
-
-/// First `target/` dir walking up from this crate at compile time = the
-/// workspace root's target/ (same trick as the visual-ba locator).
-fn workspace_target_from_compile_time() -> Option<PathBuf> {
-    let mut dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    while dir.pop() {
-        let candidate = dir.join("target");
-        if candidate.is_dir() {
-            return Some(candidate);
-        }
-    }
-    None
 }
 
 fn locate(sidecar: Sidecar) -> VoloResult<PathBuf> {
-    let cli = sidecar.cli_name();
-    let mut tried: Vec<String> = Vec::new();
-
-    // 1. env override.
-    if let Ok(p) = std::env::var(sidecar.env_override()) {
-        let path = PathBuf::from(&p);
-        if path.is_file() {
-            return Ok(path);
-        }
-        tried.push(format!("env {}={p}", sidecar.env_override()));
-    }
-
-    if let Some(target) = workspace_target_from_compile_time() {
-        if let Some(workspace) = target.parent() {
-            // 2. editable venv console script.
-            let venv_bin = if cfg!(windows) { "Scripts" } else { "bin" };
-            let venv = workspace
-                .join("sidecars")
-                .join(cli)
-                .join(".venv")
-                .join(venv_bin)
-                .join(binary_filename(cli));
-            if venv.is_file() {
-                return Ok(venv);
-            }
-            tried.push(venv.to_string_lossy().into_owned());
-        }
-        // 3. workspace-root vendored PyInstaller bundle.
-        let vendored = target
-            .join("sidecar-vendor")
-            .join(platform_dir())
-            .join(binary_filename(cli));
-        if vendored.is_file() {
-            return Ok(vendored);
-        }
-        tried.push(vendored.to_string_lossy().into_owned());
-    }
-
-    // 4. packaged runtime: next to the host binary, or in the macOS bundle's
-    //    Contents/Resources (where the `../target/sidecar-vendor` tauri.conf
-    //    resource lands — exe is in Contents/MacOS, resources one dir over).
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(parent) = exe.parent() {
-            for rel in ["sidecar-vendor", "../Resources/sidecar-vendor"] {
-                let candidate = parent
-                    .join(rel)
-                    .join(platform_dir())
-                    .join(binary_filename(cli));
-                if candidate.is_file() {
-                    return Ok(candidate);
-                }
-                tried.push(candidate.to_string_lossy().into_owned());
-            }
-        }
-    }
-
-    Err(VoloError::NotFound(format!(
-        "sidecar '{cli}' not found; tried: {}",
-        tried.join(", ")
-    )))
+    let spec = sidecar.spec();
+    locate_shared(&spec, env!("CARGO_MANIFEST_DIR")).map_err(|tried| {
+        VoloError::NotFound(format!(
+            "sidecar '{}' not found; tried: {}",
+            spec.binary_name,
+            tried.join(", ")
+        ))
+    })
 }
 
 /// Resolve a sidecar binary path by its CLI name (`"vpcal"` / `"tracksim"`).
@@ -204,7 +113,7 @@ pub struct SidecarOutput {
 /// minimal backend通路 so the Tauri host can reach both sidecars; richer
 /// streaming/UX is added once the feature designs land.
 #[tauri::command]
-pub fn spawn_sidecar(
+pub async fn spawn_sidecar(
     app: tauri::AppHandle,
     name: String,
     args: Vec<String>,
@@ -212,26 +121,30 @@ pub fn spawn_sidecar(
     let sidecar = Sidecar::parse(&name)?;
     let exe = locate(sidecar)?;
 
-    let output = sidecar_command(&exe)
-        .args(&args)
-        .output()
-        .map_err(|e| VoloError::Io(format!("failed to spawn {}: {e}", exe.display())))?;
+    tokio::task::spawn_blocking(move || {
+        let output = sidecar_command(&exe)
+            .args(&args)
+            .output()
+            .map_err(|e| VoloError::Io(format!("failed to spawn {}: {e}", exe.display())))?;
 
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-    // Rust observed this subprocess output: register any image artifacts the
-    // JSON envelope reports (same allowlist discipline as the streaming
-    // bridge), so read_image_as_data_url can serve them later.
-    if let Ok(envelope) = serde_json::from_str::<serde_json::Value>(&stdout) {
-        crate::commands::sidecar_stream::register_approved_images(&app, &envelope);
-    }
+        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+        // Rust observed this subprocess output: register any image artifacts the
+        // JSON envelope reports (same allowlist discipline as the streaming
+        // bridge), so read_image_as_data_url can serve them later.
+        if let Ok(envelope) = serde_json::from_str::<serde_json::Value>(&stdout) {
+            crate::commands::sidecar_stream::register_approved_images(&app, &envelope);
+        }
 
-    Ok(SidecarOutput {
-        // 128 stands in for "killed by signal, no code" — keeps the field a
-        // plain i32 for the frontend rather than an Option.
-        exit_code: output.status.code().unwrap_or(128),
-        stdout,
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        Ok(SidecarOutput {
+            // 128 stands in for "killed by signal, no code" — keeps the field a
+            // plain i32 for the frontend rather than an Option.
+            exit_code: output.status.code().unwrap_or(128),
+            stdout,
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        })
     })
+    .await
+    .map_err(|e| VoloError::Other(format!("spawn_sidecar task join: {e}")))?
 }
 
 #[cfg(test)]

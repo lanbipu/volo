@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -130,3 +131,87 @@ jobs:
           cp .venv/lib/python3.12/site-packages/vpcal/_vpcal_solver*.so src/vpcal/
           PYTHONPATH=src .venv/bin/python -c "import vpcal; from vpcal.core.solver import cpp_available; assert vpcal.__file__.startswith('$PWD/src/'), vpcal.__file__; assert cpp_available(), 'native solver not built'"
       - run: .venv/bin/python -m pytest -q -rs
+
+  package-smoke:
+    name: Package Smoke (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            platform_dir: darwin-arm64
+          - os: windows-latest
+            platform_dir: windows-x86_64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Check src-tauri native compilation (${{ matrix.os }})
+        run: cargo check --manifest-path src-tauri/Cargo.toml
+      - name: Setup mesh-vba venv and build packaged sidecar
+        shell: bash
+        working-directory: sidecars/mesh-vba
+        run: |
+          uv venv --python 3.12 .venv
+          uv pip install --python .venv -e ".[dev]"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            pwsh -File build_exe.ps1
+          else
+            ./build_exe.sh
+          fi
+      - name: Setup vpcal venv (with native Ceres solver) and build packaged sidecar
+        shell: bash
+        working-directory: sidecars/vpcal
+        run: |
+          uv venv --python 3.12 .venv
+          uv pip install --python .venv ".[dev,ndi]"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            pwsh -File build_exe.ps1
+          else
+            ./build_exe.sh --require-solver
+          fi
+      - name: Setup tracksim venv, pre-warm SDL3, and build packaged sidecar
+        shell: bash
+        working-directory: sidecars/tracksim
+        env:
+          SDL_GITHUB_TOKEN: ${{ github.token }}
+          SDL_CHECK_VERSION: "0"
+        run: |
+          uv venv --python 3.12 .venv
+          uv pip install --python .venv -e ".[dev]"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            .venv/Scripts/python.exe -c "import sdl3"
+            pwsh -File build_exe.ps1
+          else
+            .venv/bin/python -c "import sdl3"
+            ./build_exe.sh
+          fi
+      - name: Smoke-test packaged sidecar binaries
+        shell: bash
+        env:
+          PLATFORM_DIR: ${{ matrix.platform_dir }}
+        run: |
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            EXT=".exe"
+            PY="sidecars/vpcal/.venv/Scripts/python.exe"
+          else
+            EXT=""
+            PY="sidecars/vpcal/.venv/bin/python"
+          fi
+          VENDOR="target/sidecar-vendor/$PLATFORM_DIR"
+          # mesh-vba: exercise CLI + real subcommand dispatch (imports cv2/scipy, returns structured JSON error on empty input).
+          "$VENDOR/lmt-vba-sidecar$EXT" --help >/dev/null
+          VBA_OUT="$(printf '{}' | "$VENDOR/lmt-vba-sidecar$EXT" generate_pattern || true)"
+          "$PY" -c 'import json, sys; lines = [json.loads(l) for l in sys.argv[1].splitlines() if l.strip()]; assert any(e.get("event") == "error" for e in lines), lines' "$VBA_OUT"
+          # tracksim: verify manifest AND offline SDL3 runtime loading (zero stdout pollution).
+          "$VENDOR/tracksim$EXT" --help >/dev/null
+          TRACKSIM_JSON="$("$VENDOR/tracksim$EXT" manifest --output json)"
+          "$PY" -c 'import json, sys; d = json.loads(sys.argv[1]); assert d["status"] == "ok", d' "$TRACKSIM_JSON"
+          SDL_JSON="$(SDL_DOWNLOAD_BINARIES=0 SDL_CHECK_VERSION=0 "$VENDOR/tracksim$EXT" controllers list --output json)"
+          "$PY" -c 'import json, sys; d = json.loads(sys.argv[1]); assert d["status"] == "ok", d' "$SDL_JSON"
+          # vpcal: verify native Ceres solver + bundled cyndilib NDI runtime both actually import.
+          VPCAL_JSON="$("$VENDOR/vpcal$EXT" doctor --output json)"
+          echo "$VPCAL_JSON"
+          "$PY" -c 'import json, sys; d = json.loads(sys.argv[1]); assert d["status"] == "ok" and d["data"]["ok"], d; assert d["data"]["checks"]["solver_ceres"]["available"] is True, f"Ceres solver missing: {d}"; assert d["data"]["checks"]["capture_ndi"]["available"] is True, f"cyndilib NDI runtime missing: {d}"' "$VPCAL_JSON"
