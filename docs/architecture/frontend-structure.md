@@ -23,43 +23,46 @@
 | 组件库 | `vendor/ds_bundle.js`（原型自带 Spectrum2 bundle，挂 `window.Spectrum2DesignSystem_b6d1b3`）；`@react-spectrum/s2` + `unplugin-parcel-macros` 已无代码使用 |
 | 测试 | 前端 0 |
 
-## 2. 目标目录
+## 2. 目录
+
+现状（2026-12-03，LAN-36 新壳落地后）。页面清单与侧栏分组以 `app/pages.ts` 为准。
 
 ```
 src/
-  main.tsx                 入口：按 hash 分次级窗口；按开关选新壳 / 旧壳
-  app/                     新外壳（无业务）
-    AppShell.tsx           标题栏 + 页签 + 工作区框架 + 控制台抽屉
-    pages.ts               页面注册表（静态、有类型，React.lazy）
-    providers.tsx          QueryClientProvider、主题 / 密度
-    console/               日志流、任务、Toast
-  ui/                      新 design system 的 React 实现（无业务、无 invoke）
+  main.tsx                 入口：#/pattern-player 渲染上屏图案窗口；其余先取消残留的 vpcal / tracksim 任务，再加载 app/
+  app/                     外壳（无业务）
+    index.tsx              App：QueryClientProvider + 全局样式（fonts / tokens / base / runyard / volo）
+    AppShell.tsx           侧栏 + 标签栏 + 页面区框架（+ AppShell.module.css）
+    Sidebar.tsx            工作区导航：Stage 切换器 + 顶部 / 舞台 / 集群 / 工具 / 底部分组
+    WindowBar.tsx          标签栏：当前页固定页签 + 在该页打开的对象页签；密度 / 主题切换
+    pages.ts               唯一的页面表（静态、有类型，React.lazy）
+    CameraRoute.tsx        摄影机页按 Stage 类型分流（LED 镜头标定 / AR 延迟校准）
+    shellStore.ts          外壳偏好（Zustand + persist）
+    queryClient.ts         TanStack Query 客户端
+  ui/                      design system 的 React 实现（无业务、无 invoke）
     tokens.json            DS artifact `project/tokens.json` 的拷贝（唯一取值来源）
     tokens.css             由 tokens.json 生成（`scripts/gen-tokens.mjs`），不手改
-    base.css               reset + 字体 + 全局排版
-    icons/                 图标组件
-    components/            Button.tsx + Button.css（ry-button）…… 与 DS 组件一一对应
-    layout/                Workspace（left / center / inspector 槽位）、Panel、Split …
-  features/                按业务域，每个域自包含
-    cache/
-      machines/  zen/  ddc/  pso/  projects/
-        model/             store.ts（Zustand）· queries.ts（TanStack Query）· 纯逻辑 + 类型
-        ui/                页面 / 面板组件 + *.module.css
-        index.ts           对外只导出页面入口和必要的 hooks
-    calibrate/
-      project/             （原 projStore / openProjectPath / rebuildMesh / runs）
-      camera/              （原 camStore）
-      deploy/              （原 deployStore + calDeploy）
-      grid/  lens/  capture/  qsp/  ar/  ndisplay/
-    tools/keyer/           （原 toolsKeyer + keyer/ 引擎）
-    tools/                 工具页（组合 cache + keyer）
-    previz/  color/  live/ （占位页）
-  windows/                 次级窗口：pattern-player、dev/capture
-  lib/                     无 React 的通用工具（framingMatch、logDetail、事件桥 …）
-  volo/                    旧代码（冻结，逐页删除；api/ 在迁完前原地保留）
+    base.css  fonts.css    reset + 全局排版；本地打包的 Inter / IBM Plex Mono
+    icons/                 Icon + 图标路径
+    components/            Button / Controls / Overlay / Table / Inspector / Palette / Status …
+      runyard.css          Runyard 组件样式（DS bundle.css 整份拷贝，`ry-` 前缀）
+      volo.css             Volo 扩展层（画布 project/volo.css 整份拷贝，`volo-` 前缀）
+    layout/                Workspace（left / center / inspector 槽位）、InspectorToggle
+  features/                按业务域，每个域：model/（Zustand + Query + 纯逻辑）· ui/（页面 + *.module.css）· index.ts（唯一对外入口）
+    overview/              概览
+    tasks/                 待处理 / 任务
+    stage/                 Stage 切换器、新建 Stage
+    led/                   屏幕 / 上屏 / 摄影机（镜头标定）/ 重建；viewport/ 三维视口（Three）
+    ar/                    标记 / 摄影机（延迟校准）/ 空间求解 / 验证
+    cache/                 机器 / 工程 / 缓存 / PSO 预热
+    tools/                 键控实验 / 追踪模拟；keyer/ WebGPU 引擎（WGSL shaders）
+    settings/              设置与凭据
+  windows/                 次级窗口：PatternPlayer（#/pattern-player）
+  lib/                     通用工具：nav（导航 / 对象页签）、events（Tauri 事件桥）、persist、toast、clipboard
+  api/                     类型化 Tauri 命令封装（别名 `@/api`），invoke 只在这里
 ```
 
-`src/volo/api/` 原地保留，新代码通过路径别名 `@/api` 引用；旧壳删完后整体移到 `src/api/`，只改别名，不改调用方。
+旧壳 `src/volo` 已删除（LAN-35），`pnpm lint` 禁止重建；原 `src/volo/api/` 已整体移到 `src/api/`。
 
 ## 3. 分层与依赖方向
 
@@ -99,15 +102,15 @@ app  ──►  features/*/ui  ──►  features/*/model  ──►  api  ─�
 
 - `app/pages.ts` 是唯一的页面表：`{ id, label, icon, component: lazy(() => import('@/features/cache')) }`，有类型，静态可查。
 - 页面是一个普通组件，自己用 `ui/layout/Workspace` 摆 `left / center / inspector`；不再把四个 render 函数交给外壳拼。
-- 页面内部子导航（Cache 的机器 / Zen / DDC / PSO，Calibrate 的各 section）由页面自己的 store 管，偏好持久化走 §4。
-- 次级窗口（`#/pattern-player`、`#/dev/capture`）放 `windows/`，不引入外壳。
+- 页面内部子导航（如缓存页的 Zen / PAK 预置包 / 共享目录（旧版）页签）由页面自己的 store 管，偏好持久化走 §4；跨页的「已打开对象」页签由 `lib/nav` 管。
+- 次级窗口（`#/pattern-player`）放 `windows/`，不引入外壳。
 
 ## 6. 样式
 
 三层，只有这三层：
 
 1. **`ui/tokens.css`** —— 颜色 / 间距 / 圆角 / 阴影 / 密度 / 布局 / 图标 token，`data-theme="dark|light"` 切主题、`data-ry-density="compact|comfortable"` 切密度、`data-ry-font` / `data-ry-mono` 切字体。由 `ui/tokens.json` 经 `node scripts/gen-tokens.mjs` 生成，**不手改**；DS 更新时先替换 tokens.json 再生成。
-2. **`ui/components/*.css`** —— 组件样式，全局 `ry-` 前缀类名，沿用 DS `components/bundle.css` 的类名，与 DS 组件一一对应（方便和后续 handoff 逐行对照），只引用 token。
+2. **`ui/components/runyard.css` + `volo.css`** —— 组件样式，分别是 DS `components/bundle.css`（`ry-`）与 Volo 画布扩展层（`volo-`）的整份拷贝，方便和 handoff 逐行对照；只引用 token，不在仓里改，设计变了整份替换。
 3. **页面样式 `*.module.css`** —— 只放该页独有的布局，CSS Modules 天然作用域隔离。
 
 规则（stylelint 强制）：
@@ -136,6 +139,8 @@ app  ──►  features/*/ui  ──►  features/*/model  ──►  api  ─�
 | **P4 收尾**（LAN-35）✅ | 新壳设为默认 → 删 `src/volo`（`api/` 移到 `src/api`）、`ds_bundle.js`、`tweaks`、旧 CSS；关闭开关。 | — |
 
 ## 9. 旧 → 新对照
+
+> 历史记录：这是 2026-11-24 定方案时的计划落点。实际按 LAN-36 新 IA 重做，`features/calibrate`、`previz/color/live` 等没有建，校正相关功能分散在 `led/`、`ar/`；以 §2 为准。
 
 | 旧 | 新 |
 |---|---|
