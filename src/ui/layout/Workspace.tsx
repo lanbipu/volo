@@ -13,7 +13,7 @@ export interface WorkspaceProps {
   maxWidth?: number;
 }
 
-export function Workspace({ children, inspector, inspectorOpen = true, inspectorWidth = 340, onInspectorWidth, minWidth = 300, maxWidth = 520 }: WorkspaceProps) {
+export function Workspace({ children, inspector, inspectorOpen = true, inspectorWidth = 336, onInspectorWidth, minWidth = 300, maxWidth = 520 }: WorkspaceProps) {
   const show = inspectorOpen && inspector != null;
   return (
     <>

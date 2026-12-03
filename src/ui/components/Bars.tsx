@@ -2,7 +2,7 @@
 import { Fragment, forwardRef, type ReactNode, type InputHTMLAttributes } from "react";
 import { cx } from "../cx";
 import { Icon, type IconName } from "../icons/Icon";
-import { Kbd } from "./Button";
+import { IconButton, Kbd } from "./Button";
 
 export function Toolbar({ loc, label, children, className }: { loc?: boolean; label: string; children: ReactNode; className?: string }) {
   return (
@@ -17,6 +17,45 @@ export const Sep = () => <span className="ry-toolbar__sep" />;
 export const Meta = ({ children, className }: { children: ReactNode; className?: string }) => (
   <span className={className ? `ry-meta ${className}` : "ry-meta"}>{children}</span>
 );
+
+/** 位置栏（画布「ry-toolbar--loc」）：面包屑 + 4px 间隔 + 可选「收藏 / 更多」装饰按钮 + 弹性空白 + 右侧动作。
+    收藏 / 更多没有后端支撑：未给 onFavorite / onMore 时渲染成 disabled 的装饰件（颜色仍按设计）。 */
+export function LocationBar({
+  label = "位置与对象操作",
+  icon,
+  trail,
+  current,
+  decor,
+  onFavorite,
+  onMore,
+  children,
+}: {
+  label?: string;
+  icon: IconName;
+  trail?: Crumb[];
+  current: ReactNode;
+  /** 渲染设计里的收藏 / 更多按钮。 */
+  decor?: boolean;
+  onFavorite?: () => void;
+  onMore?: () => void;
+  /** 右侧：按钮 / InspectorToggle。已在 Spacer 之后。 */
+  children?: ReactNode;
+}) {
+  return (
+    <Toolbar loc label={label}>
+      <Crumbs icon={icon} trail={trail} current={current} />
+      {(decor || onFavorite || onMore) && (
+        <>
+          <Sep />
+          <IconButton size="sm" icon="star" label="收藏" data-decor={onFavorite ? undefined : ""} disabled={!onFavorite} onClick={onFavorite} />
+          <IconButton size="sm" icon="more" label="更多" data-decor={onMore ? undefined : ""} disabled={!onMore} onClick={onMore} />
+        </>
+      )}
+      <Spacer />
+      {children}
+    </Toolbar>
+  );
+}
 
 export function Group({ label, fixed, children, className }: { label?: string; fixed?: boolean; children: ReactNode; className?: string }) {
   return (

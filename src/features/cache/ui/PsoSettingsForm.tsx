@@ -7,7 +7,7 @@ import { Check, Field, Fields, FieldsTitle, Select, SwitchRow, TextInput } from 
 import type { PsoProjectSettings } from "@/api/types";
 import { emptySettings, targetIds, useNdisplayAssets, useProjectMaps, usePsoPrefs, usePsoSettings, useSavePsoSettings } from "../model/pso";
 import type { ProjectView } from "../model/projects";
-import css from "./cache.module.css";
+import css from "./pso.module.css";
 
 const FOLLOW = "__follow__";
 const NO_MAP = "__none__";

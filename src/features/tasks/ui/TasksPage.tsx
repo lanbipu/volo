@@ -10,15 +10,17 @@ import {
   Banner,
   Button,
   Chip,
-  ChipFilter,
-  Crumbs,
   Empty,
+  Group,
   GroupRow,
+  Icon,
   IconButton,
   Inspector,
   InspectorBody,
   InspectorHead,
+  InspectorLabel,
   InspectorToggle,
+  LocationBar,
   Menu,
   MenuItem,
   Meter,
@@ -106,15 +108,21 @@ function TaskList({ tasks }: { tasks: Tasks }) {
   );
 
   return (
-    <Workspace inspector={inspector} inspectorOpen={inspOpen} inspectorWidth={inspW} onInspectorWidth={setInspW} minWidth={INSPECTOR_MIN} maxWidth={INSPECTOR_MAX}>
-      <Toolbar loc label="位置与对象操作">
-        <Crumbs icon="tasks" current="任务" />
-        <Spacer />
+    <div className="ry-card__stack">
+      <LocationBar icon="tasks" current="任务">
         <InspectorToggle open={inspOpen} onChange={setInsp} />
-      </Toolbar>
+      </LocationBar>
+      <div className="ry-card__body">
+    <Workspace inspector={inspector} inspectorOpen={inspOpen} inspectorWidth={inspW} onInspectorWidth={setInspW} minWidth={INSPECTOR_MIN} maxWidth={INSPECTOR_MAX}>
       <Toolbar label="视图：筛选、搜索与显示">
-        <ChipFilter label="按范围筛选" options={options} value={scope} onChange={setScope} />
-        <Chip disabled>只看我发起的</Chip>
+        <Group label="按范围筛选" fixed>
+          {options.map((o) => (
+            <Chip key={o.key} pressed={o.key === scope} count={o.count} onClick={() => setScope(o.key)}>
+              {o.label}
+            </Chip>
+          ))}
+          <Chip disabled>只看我发起的</Chip>
+        </Group>
         <Spacer />
         <Search ref={searchRef} value={q} onChange={setQ} aria-label="筛选任务：编号、对象、机器" />
         <Button variant="ghost" icon="sliders" disabled title="显示选项还没接入">
@@ -187,6 +195,8 @@ function TaskList({ tasks }: { tasks: Tasks }) {
         </TableBody>
       </Table>
     </Workspace>
+      </div>
+    </div>
   );
 }
 
@@ -274,6 +284,7 @@ function TaskInspector({ t, machines, width, onClose, onOpen }: { t: TaskRow; ma
           <>
             {t.meter && <Meter label={t.meter.label} value={t.meter.value} max={t.meter.max} text={t.meter.text} tone="running" role="progressbar" />}
             {steps && steps.length > 0 && <Steps steps={steps} className={css.inspSteps} />}
+            <InspectorLabel>属性</InspectorLabel>
             <Props items={[...taskProps(t), { label: "现状", value: t.summary }]} />
           </>
         )}
@@ -317,16 +328,18 @@ function TaskDetail({ id, tasks }: { id: string; tasks: Tasks }) {
 
   if (!t) {
     return (
-      <main className="ry-main">
-        <Toolbar loc label="位置与对象操作">
-          <Crumbs icon="tasks" trail={[{ label: "任务", onClick: () => showList("tasks") }]} current="—" />
-        </Toolbar>
-        {!tasks.loading && (
-          <Empty icon="tasks" title="找不到这个任务" actions={<Button onClick={() => closeObject("tasks", tabId)}>关闭页签</Button>}>
-            本次会话里的任务在重启后不再保留；记录也可能已被删除。
-          </Empty>
-        )}
-      </main>
+      <div className="ry-card__stack">
+        <LocationBar icon="tasks" trail={[{ label: "任务", onClick: () => showList("tasks") }]} current="—" />
+        <div className="ry-card__body">
+          <main className="ry-main">
+            {!tasks.loading && (
+              <Empty icon="tasks" title="找不到这个任务" actions={<Button onClick={() => closeObject("tasks", tabId)}>关闭页签</Button>}>
+                本次会话里的任务在重启后不再保留；记录也可能已被删除。
+              </Empty>
+            )}
+          </main>
+        </div>
+      </div>
     );
   }
   return <Detail t={t} machines={tasks.machines} />;
@@ -347,12 +360,14 @@ function Detail({ t, machines }: { t: TaskRow; machines: Tasks["machines"] }) {
   const cancel = useCancel(t);
   const errors = t.log.filter((l) => l.lvl === "ERR").length;
   const current = steps?.find((s) => s.state === "failed" || s.state === "running")?.key ?? null;
+  const lastErr = t.log.reduce((acc, l, i) => (l.lvl === "ERR" ? i : acc), -1);
   const logText = t.log.map((l, i) => `${i + 1}\t${l.at != null ? fullAt(l.at) : "—"}\t${l.lvl}\t${l.text}`).join("\n");
 
   const inspector = (
     <Inspector width={inspW}>
       <InspectorHead onClose={() => setInsp(false)} tabs={<ToolTabs label="Inspector 内容" value="props" onChange={() => undefined} tabs={[{ key: "props", label: "属性" }, { key: "activity", label: "活动", disabled: true }]} />} />
       <InspectorBody>
+        <InspectorLabel>属性</InspectorLabel>
         <Props
           items={[
             { label: "状态", value: <Status kind={t.state} label={t.stateLabel} /> },
@@ -367,10 +382,8 @@ function Detail({ t, machines }: { t: TaskRow; machines: Tasks["machines"] }) {
   );
 
   return (
-    <Workspace inspector={inspector} inspectorOpen={inspOpen} inspectorWidth={inspW} onInspectorWidth={setInspW} minWidth={INSPECTOR_MIN} maxWidth={INSPECTOR_MAX}>
-      <Toolbar loc label="位置与对象操作">
-        <Crumbs icon="tasks" trail={[{ label: "任务", onClick: () => showList("tasks") }]} current={<span className="ry-mono">{t.no ?? t.short}</span>} />
-        <Spacer />
+    <div className="ry-card__stack">
+      <LocationBar icon="tasks" trail={[{ label: "任务", onClick: () => showList("tasks") }]} current={<span className="ry-mono">{t.no ?? t.short}</span>}>
         {t.state === "failed" && (
           <Button variant="primary" icon="refresh" disabled title="从失败步骤重试还没接入：到对应页面重新发起">
             从失败步骤重试
@@ -399,11 +412,17 @@ function Detail({ t, machines }: { t: TaskRow; machines: Tasks["machines"] }) {
         )}
         <Sep />
         <InspectorToggle open={inspOpen} onChange={setInsp} />
-      </Toolbar>
-
+      </LocationBar>
+      <div className="ry-card__body">
+    <Workspace inspector={inspector} inspectorOpen={inspOpen} inspectorWidth={inspW} onInspectorWidth={setInspW} minWidth={INSPECTOR_MIN} maxWidth={INSPECTOR_MAX}>
       <div className="ry-detail">
         <div className="ry-detail__head">
-          <h1 className="ry-detail__title">{t.title}</h1>
+          <div className="ry-detail__titlerow">
+            <span className="ry-detail__tile" aria-hidden="true">
+              <Icon name="tasks" />
+            </span>
+            <h1 className="ry-detail__title">{t.title}</h1>
+          </div>
           <div className="ry-detail__meta">
             <Status kind={t.state} label={t.stateLabel} pill />
             <span>{t.tag}</span>
@@ -446,7 +465,7 @@ function Detail({ t, machines }: { t: TaskRow; machines: Tasks["machines"] }) {
           (t.log.length ? (
             <div className={`ry-log ${wrap ? "ry-log--wrap" : ""}`} role="log" aria-label="任务输出" tabIndex={0}>
               {t.log.map((l, i) => (
-                <div key={i} className={`ry-log__line ${l.lvl === "ERR" ? "ry-log__line--err" : l.lvl === "WARN" ? "ry-log__line--warn" : ""}`}>
+                <div key={i} className={`ry-log__line ${l.lvl === "ERR" ? "ry-log__line--err" : l.lvl === "WARN" ? "ry-log__line--warn" : ""} ${i === lastErr ? "is-current" : ""}`}>
                   <span className="ry-log__no">{i + 1}</span>
                   <span className="ry-log__time">{l.at != null ? new Date(l.at).toLocaleTimeString("zh-CN", { hour12: false }) : "—"}</span>
                   <span className="ry-log__lvl">{l.lvl}</span>
@@ -467,6 +486,8 @@ function Detail({ t, machines }: { t: TaskRow; machines: Tasks["machines"] }) {
         )}
       </div>
     </Workspace>
+      </div>
+    </div>
   );
 }
 

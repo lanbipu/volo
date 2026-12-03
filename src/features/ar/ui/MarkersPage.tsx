@@ -4,7 +4,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { pickDirectory, pickFile } from "@/api/commands";
 import { useCurrentStage } from "@/features/stage";
-import { CameraRig, Viewport, type PickBox, type SceneEntry, type ViewportLabel } from "@/features/led";
+import {
+  CameraRig,
+  Viewport,
+  type PickBox,
+  type SceneEntry,
+  type ViewportLabel,
+} from "@/features/led";
 import { useInspector, useNav, INSPECTOR_MAX, INSPECTOR_MIN } from "@/lib/nav";
 import { errText, toast } from "@/lib/toast";
 import {
@@ -18,6 +24,7 @@ import {
   Inspector,
   InspectorBody,
   InspectorHead,
+  InspectorLabel,
   InspectorToggle,
   Note,
   Props,
@@ -28,6 +35,11 @@ import {
   Status,
   Toolbar,
   ToolTabs,
+  LegendKey,
+  ViewportHud,
+  ViewportLegend,
+  ViewportReadout,
+  ViewportSep,
   Workspace,
   type StatusKind,
 } from "@/ui";
@@ -95,11 +107,25 @@ export function MarkersPage() {
   });
 
   const markers = useMemo(() => mapQ.data?.markers ?? [], [mapQ.data]);
-  const never = useMemo(() => new Set(runQ.data?.qa.detection?.map_markers_never_detected ?? []), [runQ.data]);
+  const never = useMemo(
+    () => new Set(runQ.data?.qa.detection?.map_markers_never_detected ?? []),
+    [runQ.data],
+  );
   const hasRun = !!runQ.data?.qa.detection;
   const missing = (mk: MarkerDef) => hasRun && never.has(mk.marker_id);
-  const match = (mk: MarkerDef) => !q.trim() || `${mk.marker_id} 标记 ${markerNo(mk.marker_id)} ${markerPlace(mk)}`.toLowerCase().includes(q.trim().toLowerCase());
-  const pass = (mk: MarkerDef, f: MarkerFilter) => (f === "ground" ? !!mk.on_ground : f === "wall" ? !mk.on_ground : f === "missing" ? missing(mk) : true);
+  const match = (mk: MarkerDef) =>
+    !q.trim() ||
+    `${mk.marker_id} 标记 ${markerNo(mk.marker_id)} ${markerPlace(mk)}`
+      .toLowerCase()
+      .includes(q.trim().toLowerCase());
+  const pass = (mk: MarkerDef, f: MarkerFilter) =>
+    f === "ground"
+      ? !!mk.on_ground
+      : f === "wall"
+        ? !mk.on_ground
+        : f === "missing"
+          ? missing(mk)
+          : true;
   const shown = markers.filter((mk) => pass(mk, filter) && match(mk));
   const count = (f: MarkerFilter) => markers.filter((mk) => pass(mk, f)).length;
   const sel = markers.find((mk) => mk.marker_id === ui.markerSel) ?? null;
@@ -108,24 +134,66 @@ export function MarkersPage() {
     const out: PickBox[] = [];
     shown.forEach((mk, i) => {
       const c = markerCorners(mk);
-      if (c) out.push({ key: mk.marker_id, c: i, r: 0, corners: c.map((p) => ({ x: m(p[0]), y: m(p[1]), z: m(p[2]) })), masked: missing(mk) });
+      if (c)
+        out.push({
+          key: mk.marker_id,
+          c: i,
+          r: 0,
+          corners: c.map((p) => ({ x: m(p[0]), y: m(p[1]), z: m(p[2]) })),
+          masked: missing(mk),
+        });
     });
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps -- shown/missing 由 markers、filter、q、never 决定
   }, [markers, filter, q, never, hasRun]);
   const bbox = useMemo(() => boxOf(boxes), [boxes]);
-  const selBox = useMemo(() => boxOf(boxes.filter((b) => b.key === sel?.marker_id)), [boxes, sel]);
+  const selBox = useMemo(
+    () => boxOf(boxes.filter((b) => b.key === sel?.marker_id)),
+    [boxes, sel],
+  );
   const planes = useMemo<PickBox[]>(
     () =>
       referencePlanes(markers)
         .filter((p) => !p.ground || ui.showGround)
-        .map((p, i) => ({ key: `plane:${p.key}`, c: i, r: 0, corners: p.corners.map((c) => ({ x: m(c[0]), y: m(c[1]), z: m(c[2]) })), masked: true })),
+        .map((p, i) => ({
+          key: `plane:${p.key}`,
+          c: i,
+          r: 0,
+          corners: p.corners.map((c) => ({
+            x: m(c[0]),
+            y: m(c[1]),
+            z: m(c[2]),
+          })),
+          masked: true,
+        })),
     [markers, ui.showGround],
   );
   const entries = useMemo<SceneEntry[]>(
     () => [
-      { id: "planes", isActive: true, selected: false, boxes: planes, ghostBoxes: null, provByKey: null, cutout: true, patternUrl: null, normalSign: 1, selKeys: [] },
-      { id: ENTRY, isActive: true, selected: false, boxes, ghostBoxes: null, provByKey: null, cutout: true, patternUrl: null, normalSign: 1, selKeys: sel ? [sel.marker_id] : [] },
+      {
+        id: "planes",
+        isActive: true,
+        selected: false,
+        boxes: planes,
+        ghostBoxes: null,
+        provByKey: null,
+        cutout: true,
+        patternUrl: null,
+        normalSign: 1,
+        selKeys: [],
+      },
+      {
+        id: ENTRY,
+        isActive: true,
+        selected: false,
+        boxes,
+        ghostBoxes: null,
+        provByKey: null,
+        cutout: true,
+        patternUrl: null,
+        normalSign: 1,
+        selKeys: sel ? [sel.marker_id] : [],
+      },
     ],
     [boxes, planes, sel],
   );
@@ -135,13 +203,23 @@ export function MarkersPage() {
         ? shown.flatMap((mk) => {
             const p = markerRightMid(mk);
             if (!p) return [];
-            return [{ id: mk.marker_id, text: markerNo(mk.marker_id), at: { x: m(p[0]), y: m(p[1]), z: m(p[2]) }, selected: mk.marker_id === sel?.marker_id, plain: true }];
+            return [
+              {
+                id: mk.marker_id,
+                text: markerNo(mk.marker_id),
+                at: { x: m(p[0]), y: m(p[1]), z: m(p[2]) },
+                selected: mk.marker_id === sel?.marker_id,
+                plain: true,
+              },
+            ];
           })
         : [],
     // eslint-disable-next-line react-hooks/exhaustive-deps -- shown 由 markers、filter、q 决定
     [markers, filter, q, ui.showLabels, sel, never],
   );
-  const bkey = bbox ? `${bbox.min.x},${bbox.max.x},${bbox.max.y},${bbox.max.z}` : "";
+  const bkey = bbox
+    ? `${bbox.min.x},${bbox.max.x},${bbox.max.y},${bbox.max.z}`
+    : "";
   useEffect(() => {
     if (bbox && !rig.touched) frameTight(rig, bbox, false);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 以 bkey 比较
@@ -184,13 +262,20 @@ export function MarkersPage() {
     if (!dir) return;
     try {
       const r = await generateBoards(dir);
-      toast(`生成了 ${r.boards?.length ?? 0} 张打印板${r.survey_template ? "和测量模板" : ""}`);
+      toast(
+        `生成了 ${r.boards?.length ?? 0} 张打印板${r.survey_template ? "和测量模板" : ""}`,
+      );
     } catch (e) {
       toast(`生成失败：${errText(e)}`);
     }
   };
-  const revalidate = () => ws.markerMap && validateMap(stage.path, ws.markerMap).catch((e) => toast(`校验失败：${errText(e)}`));
-  const lastAt = ws.validate && ws.validate.map === ws.markerMap ? ws.validate.at : null;
+  const revalidate = () =>
+    ws.markerMap &&
+    validateMap(stage.path, ws.markerMap).catch((e) =>
+      toast(`校验失败：${errText(e)}`),
+    );
+  const lastAt =
+    ws.validate && ws.validate.map === ws.markerMap ? ws.validate.at : null;
 
   const select = (id: string | null) => {
     ui.set({ markerSel: id });
@@ -227,7 +312,12 @@ export function MarkersPage() {
         <Button variant="ghost" icon="grid" onClick={() => void doBoards()}>
           生成打印板
         </Button>
-        <Button variant="primary" icon="import" busy={jobs.importing} onClick={() => void doImport()}>
+        <Button
+          variant="primary"
+          icon="import"
+          busy={jobs.importing}
+          onClick={() => void doImport()}
+        >
           导入真值
         </Button>
         <Sep />
@@ -238,30 +328,75 @@ export function MarkersPage() {
         <>
           <Toolbar label="视图：筛选、搜索与显示">
             <Group label="按位置筛选" fixed>
-              <Chip pressed={filter === "all"} count={count("all")} onClick={() => setFilter("all")}>
+              <Chip
+                pressed={filter === "all"}
+                count={count("all")}
+                onClick={() => setFilter("all")}
+              >
                 全部
               </Chip>
-              <Chip pressed={filter === "ground"} count={count("ground")} onClick={() => setFilter("ground")}>
+              <Chip
+                pressed={filter === "ground"}
+                count={count("ground")}
+                onClick={() => setFilter("ground")}
+              >
                 地面
               </Chip>
-              <Chip pressed={filter === "wall"} count={count("wall")} onClick={() => setFilter("wall")}>
+              <Chip
+                pressed={filter === "wall"}
+                count={count("wall")}
+                onClick={() => setFilter("wall")}
+              >
                 立面
               </Chip>
-              <Chip pressed={filter === "missing"} count={hasRun ? count("missing") : "—"} disabled={!hasRun} onClick={() => setFilter("missing")}>
+              <Chip
+                pressed={filter === "missing"}
+                count={hasRun ? count("missing") : "—"}
+                disabled={!hasRun}
+                onClick={() => setFilter("missing")}
+              >
                 未检测到
               </Chip>
             </Group>
             <Spacer />
-            <Search ref={searchRef} value={q} onChange={setQ} placeholder="筛选…" aria-label="筛选标记：编号、位置" shortcut="/" />
-            <IconButton icon="refresh" disabled={jobs.validating} label={`重新校验${lastAt ? ` · 上次 ${new Date(lastAt).toLocaleTimeString("zh-CN", { hour12: false })}` : ""}`} onClick={() => void revalidate()} />
+            <Search
+              ref={searchRef}
+              value={q}
+              onChange={setQ}
+              placeholder="筛选…"
+              aria-label="筛选标记：编号、位置"
+              shortcut="/"
+            />
+            <IconButton
+              icon="refresh"
+              disabled={jobs.validating}
+              label={`重新校验${lastAt ? ` · 上次 ${new Date(lastAt).toLocaleTimeString("zh-CN", { hour12: false })}` : ""}`}
+              onClick={() => void revalidate()}
+            />
           </Toolbar>
           {mapQ.isError ? (
-            <Empty icon="failed" title="读不了这份标记真值" actions={<Button onClick={() => void doPick()}>换一个文件</Button>}>
+            <Empty
+              icon="failed"
+              title="读不了这份标记真值"
+              actions={
+                <Button onClick={() => void doPick()}>换一个文件</Button>
+              }
+            >
               {errText(mapQ.error)}
             </Empty>
           ) : (
-            <Viewport rig={rig} entries={entries} ground={false} labels={labels} hover label={`三维视口：${markers.length} 个标记的实测位置`} onPick={(hit) => select(hit?.entryId === ENTRY ? hit.box.key : null)}>
-              <div className="volo-viewport__hud" data-at="tl" role="toolbar" aria-label="视角">
+            <Viewport
+              rig={rig}
+              entries={entries}
+              ground={false}
+              labels={labels}
+              hover
+              label={`三维视口：${markers.length} 个标记的实测位置`}
+              onPick={(hit) =>
+                select(hit?.entryId === ENTRY ? hit.box.key : null)
+              }
+            >
+              <ViewportHud at="tl" label="视角">
                 <Seg
                   label="视角"
                   options={[
@@ -274,15 +409,34 @@ export function MarkersPage() {
                     rig.preset(v, VIEW_AZ, VIEW_EL);
                   }}
                 />
-              </div>
-              <div className="volo-viewport__hud volo-viewport__hud--col" data-at="tr" role="toolbar" aria-label="视角与显示">
-                <IconButton icon="fit" label="框住全部" onClick={() => frameTight(rig, bbox)} />
-                <IconButton icon="focus" label="聚焦所选" disabled={!selBox} onClick={() => frameTight(rig, selBox)} />
-                <span className="volo-viewport__sep" />
-                <IconButton icon="ground" label="显示拟合出的地面" pressed={ui.showGround} onClick={() => ui.set({ showGround: !ui.showGround })} />
-                <IconButton icon="grid" label="显示编号" pressed={ui.showLabels} onClick={() => ui.set({ showLabels: !ui.showLabels })} />
-              </div>
-              <div className="volo-viewport__readout" data-at="bl">
+              </ViewportHud>
+              <ViewportHud at="tr" label="视角与显示" col>
+                <IconButton
+                  icon="frame"
+                  label="框住全部"
+                  onClick={() => frameTight(rig, bbox)}
+                />
+                <IconButton
+                  icon="eye"
+                  label="聚焦所选"
+                  disabled={!selBox}
+                  onClick={() => frameTight(rig, selBox)}
+                />
+                <ViewportSep />
+                <IconButton
+                  icon="ground"
+                  label="显示拟合出的地面"
+                  pressed={ui.showGround}
+                  onClick={() => ui.set({ showGround: !ui.showGround })}
+                />
+                <IconButton
+                  icon="grid"
+                  label="显示编号"
+                  pressed={ui.showLabels}
+                  onClick={() => ui.set({ showLabels: !ui.showLabels })}
+                />
+              </ViewportHud>
+              <ViewportReadout>
                 {sel ? (
                   <>
                     <span>{`标记 ${markerNo(sel.marker_id)}`}</span>
@@ -295,25 +449,25 @@ export function MarkersPage() {
                     <span>单位 m</span>
                   </>
                 )}
-              </div>
-              <div className={`volo-viewport__legend ${css.legend}`} data-at="br">
-                <span className="volo-viewport__key">
-                  <i className={css.keySelected} />
+              </ViewportReadout>
+              <ViewportLegend>
+                <LegendKey
+                  swatch={{
+                    borderColor: "var(--text-primary)",
+                    background: "var(--surface-selected)",
+                  }}
+                >
                   选中
-                </span>
-                <span className="volo-viewport__key">
-                  <i className={css.keyDetected} />
+                </LegendKey>
+                <LegendKey swatch={{ background: "var(--surface-hover)" }}>
                   已检测到
-                </span>
-                <span className="volo-viewport__key">
-                  <i className={css.keyMissing} />
+                </LegendKey>
+                <LegendKey swatch={{ borderStyle: "dashed" }}>
                   未检测到 / 参照
-                </span>
-              </div>
+                </LegendKey>
+              </ViewportLegend>
               {mapQ.isLoading && (
-                <div className="volo-viewport__legend" data-at="tc">
-                  正在读取标记真值…
-                </div>
+                <ViewportLegend at="tc">正在读取标记真值…</ViewportLegend>
               )}
             </Viewport>
           )}
@@ -324,7 +478,12 @@ export function MarkersPage() {
           title="还没有标记真值"
           actions={
             <>
-              <Button variant="primary" icon="import" busy={jobs.importing} onClick={() => void doImport()}>
+              <Button
+                variant="primary"
+                icon="import"
+                busy={jobs.importing}
+                onClick={() => void doImport()}
+              >
                 导入全站仪 CSV
               </Button>
               <Button icon="folder" onClick={() => void doPick()}>
@@ -341,7 +500,14 @@ export function MarkersPage() {
 }
 
 /** 视口默认按包围球取景，留白太多；标记分布在两面墙 + 地面，收紧到 0.72。 */
-function frameTight(rig: CameraRig, box: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } } | null, smooth = true) {
+function frameTight(
+  rig: CameraRig,
+  box: {
+    min: { x: number; y: number; z: number };
+    max: { x: number; y: number; z: number };
+  } | null,
+  smooth = true,
+) {
   if (!box) return;
   const v = rig.fitView(box.min, box.max);
   if (smooth) return rig.smoothTo({ target: v.target, dist: v.dist * 0.72 });
@@ -369,7 +535,9 @@ function boxOf(bs: PickBox[]) {
 
 function xyzText(mk: MarkerDef) {
   const c = markerCenter(mk);
-  return c ? `x ${(c[0] / 1000).toFixed(3)}  y ${(c[1] / 1000).toFixed(3)}  z ${(c[2] / 1000).toFixed(3)} m` : "—";
+  return c
+    ? `x ${(c[0] / 1000).toFixed(3)}  y ${(c[1] / 1000).toFixed(3)}  z ${(c[2] / 1000).toFixed(3)} m`
+    : "—";
 }
 
 /* ------------------------------ Inspector ------------------------------ */
@@ -401,7 +569,10 @@ function MarkersInspector({
   const ws = useArWorkspace(stagePath);
   const jobs = useArJobs();
   const events = useArLog((s) => s.events);
-  const log = useMemo(() => events.filter((e) => e.area === "markers"), [events]);
+  const log = useMemo(
+    () => events.filter((e) => e.area === "markers"),
+    [events],
+  );
   const map = ws.markerMap!;
   const v = ws.validate && ws.validate.map === map ? ws.validate : null;
   const g = v?.data.ground_plane;
@@ -424,8 +595,17 @@ function MarkersInspector({
       (e) => toast(`校平失败：${errText(e)}`),
     );
 
-  const sizes = [...new Set(markers.map((mk) => markerSize(mk)).filter((s): s is number => s != null).map((s) => Math.round(s)))];
-  const sources = v ? Object.keys(v.data.world_alignment.by_source) : [...new Set(markers.map((mk) => mk.survey_source ?? "undeclared"))];
+  const sizes = [
+    ...new Set(
+      markers
+        .map((mk) => markerSize(mk))
+        .filter((s): s is number => s != null)
+        .map((s) => Math.round(s)),
+    ),
+  ];
+  const sources = v
+    ? Object.keys(v.data.world_alignment.by_source)
+    : [...new Set(markers.map((mk) => mk.survey_source ?? "undeclared"))];
   const neverNos = never.map(markerNo);
 
   const head =
@@ -436,7 +616,11 @@ function MarkersInspector({
         meta={
           <>
             <span>标记</span>
-            <Status pill kind={!hasRun ? "queued" : missing ? "failed" : "success"} label={!hasRun ? "还没求解" : missing ? "未检测到" : "已检测到"} />
+            <Status
+              pill
+              kind={!hasRun ? "queued" : missing ? "failed" : "success"}
+              label={!hasRun ? "还没求解" : missing ? "未检测到" : "已检测到"}
+            />
           </>
         }
         title={`标记 ${markerNo(sel.marker_id)} · ${markerPlace(sel).replace("立面 · ", "")}`}
@@ -447,7 +631,11 @@ function MarkersInspector({
         }
       />
     ) : tab === "marker" ? (
-      <InspectorHead tabs={<InspTabs />} onClose={onClose} title="没有选中标记" />
+      <InspectorHead
+        tabs={<InspTabs />}
+        onClose={onClose}
+        title="没有选中标记"
+      />
     ) : (
       <InspectorHead
         tabs={<InspTabs />}
@@ -462,12 +650,24 @@ function MarkersInspector({
         actions={
           <>
             {over ? (
-              <Button variant="primary" busy={jobs.leveling} onClick={() => void level()}>
+              <Button
+                variant="primary"
+                busy={jobs.leveling}
+                onClick={() => void level()}
+              >
                 校平到地面
               </Button>
             ) : (
               !v && (
-                <Button variant="primary" busy={jobs.validating} onClick={() => void validateMap(stagePath, map).catch((e) => toast(`校验失败：${errText(e)}`))}>
+                <Button
+                  variant="primary"
+                  busy={jobs.validating}
+                  onClick={() =>
+                    void validateMap(stagePath, map).catch((e) =>
+                      toast(`校验失败：${errText(e)}`),
+                    )
+                  }
+                >
                   校验
                 </Button>
               )
@@ -490,8 +690,11 @@ function MarkersInspector({
               <>
                 <Note kind="failed">
                   <>
-                  <p>{`拟合出的地面相对水平面倾斜 ${g.tilt_from_z_deg!.toFixed(2)}°，容差 ${g.tolerance_deg!.toFixed(2)}°。不校平的话，求解出的摄影机会整体歪向一侧。`}</p>
-                  <p>校平会把地面旋转对齐到 z = 0，并写出一份新文件，原文件不改。</p>
+                    <p>{`拟合出的地面相对水平面倾斜 ${g.tilt_from_z_deg!.toFixed(2)}°，容差 ${g.tolerance_deg!.toFixed(2)}°。不校平的话，求解出的摄影机会整体歪向一侧。`}</p>
+                    <p>
+                      校平会把地面旋转对齐到 z =
+                      0，并写出一份新文件，原文件不改。
+                    </p>
                   </>
                 </Note>
                 <div className={css.gap20} />
@@ -509,11 +712,24 @@ function MarkersInspector({
                 <div className={css.gap20} />
               </>
             )}
+            <InspectorLabel>属性</InspectorLabel>
             <Props
               items={[
-                { label: "文件", value: <span className="ry-mono">{tildePath(map)}</span> },
-                { label: "来源", value: sources.map((s) => SOURCE_LABEL[s] ?? s).join("、") || null },
-                { label: "标记", value: markers.length ? `${markers.length} 个${sizes.length === 1 ? ` · 边长 ${sizes[0]} mm` : sizes.length ? ` · 边长 ${Math.min(...sizes)}–${Math.max(...sizes)} mm` : ""}` : null },
+                {
+                  label: "文件",
+                  value: <span className="ry-mono">{tildePath(map)}</span>,
+                },
+                {
+                  label: "来源",
+                  value:
+                    sources.map((s) => SOURCE_LABEL[s] ?? s).join("、") || null,
+                },
+                {
+                  label: "标记",
+                  value: markers.length
+                    ? `${markers.length} 个${sizes.length === 1 ? ` · 边长 ${sizes[0]} mm` : sizes.length ? ` · 边长 ${Math.min(...sizes)}–${Math.max(...sizes)} mm` : ""}`
+                    : null,
+                },
                 {
                   label: "可检测",
                   value: v ? (
@@ -522,29 +738,97 @@ function MarkersInspector({
                 },
                 {
                   label: "世界对齐",
-                  value: v ? `${GRADE_LABEL[v.data.world_alignment.grade] ?? v.data.world_alignment.grade}${v.data.world_alignment.max_uncertainty_mm != null ? ` · 最大 ±${v.data.world_alignment.max_uncertainty_mm.toFixed(1)} mm` : ""}` : null,
+                  value: v
+                    ? `${GRADE_LABEL[v.data.world_alignment.grade] ?? v.data.world_alignment.grade}${v.data.world_alignment.max_uncertainty_mm != null ? ` · 最大 ±${v.data.world_alignment.max_uncertainty_mm.toFixed(1)} mm` : ""}`
+                    : null,
                 },
-                { label: "地面", value: g ? (g.available ? `由 ${g.num_ground_markers} 个地面标记拟合` : `拟合不出（${g.num_ground_markers} 个地面标记）`) : null },
-                { label: "倾斜", value: g?.available && g.tilt_from_z_deg != null ? <span className="ry-num">{`${g.tilt_from_z_deg.toFixed(2)}° · 容差 ${g.tolerance_deg?.toFixed(2) ?? "—"}°`}</span> : null },
-                { label: "校验于", value: v ? <span className="ry-num">{fullTime(v.at)}</span> : null },
+                {
+                  label: "地面",
+                  value: g
+                    ? g.available
+                      ? `由 ${g.num_ground_markers} 个地面标记拟合`
+                      : `拟合不出（${g.num_ground_markers} 个地面标记）`
+                    : null,
+                },
+                {
+                  label: "倾斜",
+                  value:
+                    g?.available && g.tilt_from_z_deg != null ? (
+                      <span className="ry-num">{`${g.tilt_from_z_deg.toFixed(2)}° · 容差 ${g.tolerance_deg?.toFixed(2) ?? "—"}°`}</span>
+                    ) : null,
+                },
+                {
+                  label: "校验于",
+                  value: v ? (
+                    <span className="ry-num">{fullTime(v.at)}</span>
+                  ) : null,
+                },
+                {
+                  label: "命令",
+                  value: (
+                    <span className="ry-mono">
+                      voloctl ar marker-map validate
+                    </span>
+                  ),
+                },
               ]}
             />
           </>
         )}
         {tab === "marker" &&
           (sel ? (
-            <Props
-              items={[
-                { label: "编号", value: <span className="ry-mono">{sel.marker_id}</span> },
-                { label: "位置", value: markerPlace(sel) },
-                { label: "坐标", value: <span className="ry-mono">{xyzText(sel)}</span> },
-                { label: "边长", value: markerSize(sel) != null ? <span className="ry-num">{`${Math.round(markerSize(sel)!)} mm`}</span> : null },
-                { label: "图案", value: sel.dictionary ? <span className="ry-mono">{`${sel.dictionary.replace(/^DICT_/, "")}${sel.tag_id != null ? ` · id ${sel.tag_id}` : ""}`}</span> : sel.marker_type },
-                { label: "精度", value: sel.uncertainty_mm != null ? <span className="ry-num">{`±${sel.uncertainty_mm} mm`}</span> : null },
-                { label: "来源", value: sel.survey_source ? (SOURCE_LABEL[sel.survey_source] ?? sel.survey_source) : null },
-                { label: "检测", value: !hasRun ? "还没有求解记录" : missing ? "采用的那次求解里一次都没检测到" : "采用的那次求解里检测到了" },
-              ]}
-            />
+            <>
+              <InspectorLabel>属性</InspectorLabel>
+              <Props
+                items={[
+                  {
+                    label: "编号",
+                    value: <span className="ry-mono">{sel.marker_id}</span>,
+                  },
+                  { label: "位置", value: markerPlace(sel) },
+                  {
+                    label: "坐标",
+                    value: <span className="ry-mono">{xyzText(sel)}</span>,
+                  },
+                  {
+                    label: "边长",
+                    value:
+                      markerSize(sel) != null ? (
+                        <span className="ry-num">{`${Math.round(markerSize(sel)!)} mm`}</span>
+                      ) : null,
+                  },
+                  {
+                    label: "图案",
+                    value: sel.dictionary ? (
+                      <span className="ry-mono">{`${sel.dictionary.replace(/^DICT_/, "")}${sel.tag_id != null ? ` · id ${sel.tag_id}` : ""}`}</span>
+                    ) : (
+                      sel.marker_type
+                    ),
+                  },
+                  {
+                    label: "精度",
+                    value:
+                      sel.uncertainty_mm != null ? (
+                        <span className="ry-num">{`±${sel.uncertainty_mm} mm`}</span>
+                      ) : null,
+                  },
+                  {
+                    label: "来源",
+                    value: sel.survey_source
+                      ? (SOURCE_LABEL[sel.survey_source] ?? sel.survey_source)
+                      : null,
+                  },
+                  {
+                    label: "检测",
+                    value: !hasRun
+                      ? "还没有求解记录"
+                      : missing
+                        ? "采用的那次求解里一次都没检测到"
+                        : "采用的那次求解里检测到了",
+                  },
+                ]}
+              />
+            </>
           ) : (
             <Empty icon="marker" title="在视口里点一个标记">
               看它的实测坐标、图案和检测情况。

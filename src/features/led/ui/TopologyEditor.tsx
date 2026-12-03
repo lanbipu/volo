@@ -17,6 +17,7 @@ import {
   InspectorBody,
   InspectorHead,
   InspectorToggle,
+  LegendKey,
   Meta,
   Row,
   Select,
@@ -30,6 +31,9 @@ import {
   TextInput,
   Toolbar,
   ToolTabs,
+  ViewportHud,
+  ViewportLegend,
+  ViewportReadout,
   Workspace,
 } from "@/ui";
 import { useMachineList } from "@/features/cache";
@@ -59,12 +63,14 @@ export function TopologyEditor() {
   const crumbs = <Crumbs icon="output" trail={[{ label: "上屏", onClick: () => showList("output") }]} current="编辑拓扑" />;
   if (!stage || !config) {
     return (
-      <main className="ry-main">
+      <div className="ry-card__stack">
         <Toolbar loc label="位置与对象操作">
           {crumbs}
         </Toolbar>
-        {!loading && <Empty icon="stage" title="还没有打开 Stage" />}
-      </main>
+        <div className="ry-card__body">
+          <main className="ry-main">{!loading && <Empty icon="stage" title="还没有打开 Stage" />}</main>
+        </div>
+      </div>
     );
   }
 
@@ -99,34 +105,7 @@ export function TopologyEditor() {
     });
 
   return (
-    <Workspace
-      inspector={
-        cur && (
-          <NodeEditor
-            node={cur}
-            idx={curIdx}
-            nodes={nodes}
-            comp={comp}
-            machines={machines.data ?? []}
-            width={inspW}
-            tab={tab}
-            onTab={setTab}
-            onClose={() => setInsp(false)}
-            onChange={(p) => setNode(curIdx, p)}
-            onPrimary={() => setNodes(nodes.map((n, j) => ({ ...n, primary: j === curIdx })))}
-            onDelete={() => {
-              setNodes(nodes.filter((_, j) => j !== curIdx));
-              setSel(Math.max(0, curIdx - 1));
-            }}
-          />
-        )
-      }
-      inspectorOpen={inspOpen && !!cur}
-      inspectorWidth={inspW}
-      onInspectorWidth={setInspW}
-      minWidth={INSPECTOR_MIN}
-      maxWidth={INSPECTOR_MAX}
-    >
+    <div className="ry-card__stack">
       <Toolbar loc label="位置与对象操作">
         {crumbs}
         <Spacer />
@@ -144,89 +123,111 @@ export function TopologyEditor() {
         <Sep />
         <InspectorToggle open={inspOpen} onChange={setInsp} />
       </Toolbar>
-      <Toolbar label="视图：节点与校验">
-        <Button icon="plus" onClick={addNode}>
-          添加节点
-        </Button>
-        <Button variant="ghost" icon="grid" disabled={!Object.keys(config.screens).length} onClick={() => setDraft(topologyPerScreen(config, nodes))}>
-          每块屏幕一个节点
-        </Button>
-        <Spacer />
-        {issues.length ? <Status kind="attention" label={`${issues.length} 个问题`} /> : <Status kind="success" label="没有错误" />}
-        <Meta>{issues.length ? issues[0].text + (issues.length > 1 ? ` 等` : "") : "每块屏幕都被完整覆盖 · 恰好一个主节点 · 节点之间没有重叠"}</Meta>
-      </Toolbar>
+      <div className="ry-card__body">
+        <Workspace
+          inspector={
+            cur && (
+              <NodeEditor
+                node={cur}
+                idx={curIdx}
+                nodes={nodes}
+                comp={comp}
+                machines={machines.data ?? []}
+                width={inspW}
+                tab={tab}
+                onTab={setTab}
+                onClose={() => setInsp(false)}
+                onChange={(p) => setNode(curIdx, p)}
+                onPrimary={() => setNodes(nodes.map((n, j) => ({ ...n, primary: j === curIdx })))}
+                onDelete={() => {
+                  setNodes(nodes.filter((_, j) => j !== curIdx));
+                  setSel(Math.max(0, curIdx - 1));
+                }}
+              />
+            )
+          }
+          inspectorOpen={inspOpen && !!cur}
+          inspectorWidth={inspW}
+          onInspectorWidth={setInspW}
+          minWidth={INSPECTOR_MIN}
+          maxWidth={INSPECTOR_MAX}
+        >
+          <Toolbar label="视图：节点与校验">
+            <Button icon="plus" onClick={addNode}>
+              添加节点
+            </Button>
+            <Button variant="ghost" icon="grid" disabled={!Object.keys(config.screens).length} onClick={() => setDraft(topologyPerScreen(config, nodes))}>
+              每块屏幕一个节点
+            </Button>
+            <Spacer />
+            {issues.length ? <Status kind="attention" label={`${issues.length} 个问题`} /> : <Status kind="success" label="没有错误" />}
+            <Meta className={css.metaGap}>{issues.length ? issues[0].text + (issues.length > 1 ? ` 等` : "") : "每块屏幕都被完整覆盖 · 恰好一个主节点 · 节点之间没有重叠"}</Meta>
+          </Toolbar>
 
-      <div className={`volo-viewport ${css.topoViewport}`}>
-        <TopoCanvas view={view} topo={topo} comp={comp} sel={curIdx} onSel={setSel} />
-        <div className="volo-viewport__hud" data-at="tl" role="toolbar" aria-label="看什么">
-          <Seg
-            label="看什么"
-            options={[
-              { value: "canvas", label: "复合画布" },
-              { value: "desktop", label: "各机器的桌面" },
-            ]}
-            value={view}
-            onChange={setView}
-          />
-        </div>
-        <div className="volo-viewport__hud volo-viewport__hud--col" data-at="tr" role="toolbar" aria-label="视角">
-          <IconButton icon="frame" label="框住全部（画布总是完整显示）" disabled />
-        </div>
-        <div className="volo-viewport__readout" data-at="bl">
-          <span>
-            复合画布 {comp.canvas.w} × {comp.canvas.h} px
-          </span>
-          <span>
-            {comp.screens.length} 块屏幕 · {nodes.length} 个节点
-          </span>
-        </div>
-        <div className={`volo-viewport__legend ${css.legend}`} data-at="br">
-          <span className="volo-viewport__key">
-            <i className={css.keySelected} />
-            选中的节点
-          </span>
-          <span className="volo-viewport__key">
-            <i className={css.keyCovered} />
-            已被节点覆盖
-          </span>
-          <span className="volo-viewport__key">
-            <i className={css.keyEmpty} />
-            没有节点输出
-          </span>
-        </div>
+          <div className={`volo-viewport ${css.topoViewport}`}>
+            <TopoCanvas view={view} topo={topo} comp={comp} sel={curIdx} onSel={setSel} />
+            <ViewportHud at="tl" label="看什么">
+              <Seg
+                label="看什么"
+                options={[
+                  { value: "canvas", label: "复合画布" },
+                  { value: "desktop", label: "各机器的桌面" },
+                ]}
+                value={view}
+                onChange={setView}
+              />
+            </ViewportHud>
+            <ViewportHud at="tr" label="视角" col>
+              <IconButton icon="frame" label="框住全部（画布总是完整显示）" disabled />
+            </ViewportHud>
+            <ViewportReadout>
+              <span>
+                复合画布 {comp.canvas.w} × {comp.canvas.h} px
+              </span>
+              <span>
+                {comp.screens.length} 块屏幕 · {nodes.length} 个节点
+              </span>
+            </ViewportReadout>
+            <ViewportLegend>
+              <LegendKey swatch={{ borderColor: "var(--text-primary)", background: "var(--surface-selected)" }}>选中的节点</LegendKey>
+              <LegendKey swatch={{ background: "var(--surface-hover)" }}>已被节点覆盖</LegendKey>
+              <LegendKey swatch={{ borderStyle: "dashed" }}>没有节点输出</LegendKey>
+            </ViewportLegend>
+          </div>
+
+          <Table label="全部节点">
+            <TableBody>
+              <HeadRow cols={COLS}>
+                <span />
+                <span>节点</span>
+                <span>机器</span>
+                <span>屏幕</span>
+                <span>从复合画布取哪一块</span>
+                <span>桌面上的窗口</span>
+                <span />
+              </HeadRow>
+              {nodes.map((n, i) => {
+                const m = machineFor(machines.data, n);
+                const r = rectOf(n);
+                const o = n.window_origin_px ?? [40, 40];
+                const oneToOne = n.window_px[0] === r.w && n.window_px[1] === r.h;
+                return (
+                  <Row key={i} cols={COLS} selected={i === curIdx} onSelect={() => setSel(i)}>
+                    {!m ? <Status kind="attention" label="机器不在纳管清单里" srOnly /> : m.status === "offline" ? <Status kind="offline" label="离线" srOnly /> : <Status kind="success" label="就绪" srOnly />}
+                    <span className={`ry-row__id ${css.idPrimary}`}>{n.node_id || "—"}</span>
+                    <span className={css.cell}>{[n.machine.hostname, n.machine.ip].filter(Boolean).join(" · ") || "未指定"}</span>
+                    <span className={css.cell}>{nodeScreens(n, comp).join("、") || "—"}</span>
+                    <span className={`ry-mono ${css.cell}`}>{`${r.x}, ${r.y} · ${r.w} × ${r.h}`}</span>
+                    <span className={`ry-mono ${css.cell}`}>{`${o[0]}, ${o[1]} · ${oneToOne ? "1:1" : `${n.window_px[0]} × ${n.window_px[1]}`}`}</span>
+                    <span>{n.primary && <span className="ry-tag">主节点</span>}</span>
+                  </Row>
+                );
+              })}
+            </TableBody>
+          </Table>
+        </Workspace>
       </div>
-
-      <Table label="全部节点">
-        <TableBody>
-          <HeadRow cols={COLS}>
-            <span />
-            <span>节点</span>
-            <span>机器</span>
-            <span>屏幕</span>
-            <span>从复合画布取哪一块</span>
-            <span>桌面上的窗口</span>
-            <span />
-          </HeadRow>
-          {nodes.map((n, i) => {
-            const m = machineFor(machines.data, n);
-            const r = rectOf(n);
-            const o = n.window_origin_px ?? [40, 40];
-            const oneToOne = n.window_px[0] === r.w && n.window_px[1] === r.h;
-            return (
-              <Row key={i} cols={COLS} selected={i === curIdx} onSelect={() => setSel(i)}>
-                {!m ? <Status kind="attention" label="机器不在纳管清单里" srOnly /> : m.status === "offline" ? <Status kind="offline" label="离线" srOnly /> : <Status kind="success" label="就绪" srOnly />}
-                <span className={`ry-row__id ${css.idPrimary}`}>{n.node_id || "—"}</span>
-                <span className={css.cell}>{[n.machine.hostname, n.machine.ip].filter(Boolean).join(" · ") || "未指定"}</span>
-                <span className={css.cell}>{nodeScreens(n, comp).join("、") || "—"}</span>
-                <span className={`ry-mono ${css.cell}`}>{`${r.x}, ${r.y} · ${r.w} × ${r.h}`}</span>
-                <span className={`ry-mono ${css.cell}`}>{`${o[0]}, ${o[1]} · ${oneToOne ? "1:1" : `${n.window_px[0]} × ${n.window_px[1]}`}`}</span>
-                <span>{n.primary && <span className="ry-tag">主节点</span>}</span>
-              </Row>
-            );
-          })}
-        </TableBody>
-      </Table>
-    </Workspace>
+    </div>
   );
 }
 
@@ -264,14 +265,16 @@ function TopoCanvas({ view, topo, comp, sel, onSel }: { view: "canvas" | "deskto
       </svg>
     );
   }
-  const k = Math.min((W - pad * 2) / comp.canvas.w, 300 / comp.canvas.h);
-  const top = 120;
-  const X = (v: number) => pad + v * k;
+  /* 画布按比例缩进 840×220 的带内并居中：宽条贴满，方形 / 竖向画布不会压到底部读数。 */
+  const k = Math.min((W - pad * 2) / Math.max(1, comp.canvas.w), 220 / Math.max(1, comp.canvas.h));
+  const left = (W - comp.canvas.w * k) / 2;
+  const top = (H - comp.canvas.h * k) / 2 - 20;
+  const X = (v: number) => left + v * k;
   const Y = (v: number) => top + v * k;
   const edges = Array.from(new Set([0, ...comp.screens.map((s) => s.x + s.w)]));
   return (
     <svg className="volo-viewport__canvas" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet" role="img" aria-label={`复合画布：${comp.screens.map((s) => s.id).join("、")}，共 ${topo.nodes.length} 个节点`}>
-      <path className="volo-scene-grid" d={`M${pad} ${top - 10}h${W - pad * 2}M${pad} ${Y(comp.canvas.h) + 1}h${W - pad * 2}`} />
+      <path className="volo-scene-grid" d={`M${left} ${top - 10}h${comp.canvas.w * k}M${left} ${Y(comp.canvas.h) + 1}h${comp.canvas.w * k}`} />
       {comp.screens.map((s) => (
         <rect key={s.id} className="volo-scene-shape is-ghost" x={X(s.x)} y={Y(s.y)} width={s.w * k} height={s.h * k} />
       ))}

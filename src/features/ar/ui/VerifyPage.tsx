@@ -72,7 +72,7 @@ import {
   type VerifyMarker,
 } from "../model/ar";
 import { logItems, useSlashFocus } from "./hooks";
-import css from "./ar.module.css";
+import css from "./verify.module.css";
 
 const COLS = "16px 64px minmax(120px, 1fr) 84px 84px 84px";
 const bad = (m: VerifyMarker) => m.mean_px > VERIFY_LIMIT_PX;
@@ -106,16 +106,20 @@ export function VerifyPage() {
   const crumbs = <Crumbs icon="verify" current="验证" />;
   if (!stage) {
     return (
-      <main className="ry-main">
+      <div className="ry-card__stack">
         <Toolbar loc label="位置与对象操作">
           {crumbs}
         </Toolbar>
-        {!loading && (
-          <Empty icon="stage" title="还没有打开 Stage">
-            打开一个 AR Stage 之后，这里复核空间求解的精度。
-          </Empty>
-        )}
-      </main>
+        <div className="ry-card__body">
+          <main className="ry-main">
+            {!loading && (
+              <Empty icon="stage" title="还没有打开 Stage">
+                打开一个 AR Stage 之后，这里复核空间求解的精度。
+              </Empty>
+            )}
+          </main>
+        </div>
+      </div>
     );
   }
 
@@ -139,14 +143,7 @@ export function VerifyPage() {
   };
 
   return (
-    <Workspace
-      inspector={<VerifyInspector stagePath={stage.path} sel={sel} marker={sel ? byId.get(sel.marker_id) : undefined} data={v?.data ?? null} run={adopted} width={inspW} onClose={() => setInsp(false)} />}
-      inspectorOpen={inspOpen}
-      inspectorWidth={inspW}
-      onInspectorWidth={setInspW}
-      minWidth={INSPECTOR_MIN}
-      maxWidth={INSPECTOR_MAX}
-    >
+    <div className="ry-card__stack">
       <Toolbar loc label="位置与对象操作">
         {crumbs}
         <Spacer />
@@ -159,78 +156,99 @@ export function VerifyPage() {
         <Sep />
         <InspectorToggle open={inspOpen} onChange={setInsp} />
       </Toolbar>
-      <Progress on={jobs.verifying} />
-
-      {v ? (
-        <>
-          <Toolbar label="视图：筛选、搜索与显示">
-            <Group label="按结果筛选" fixed>
-              <Chip pressed={!over} count={all.length} onClick={() => setOver(false)}>
-                全部标记
-              </Chip>
-              <Chip pressed={over} count={all.filter(bad).length} onClick={() => setOver(true)}>
-                {`超过 ${VERIFY_LIMIT_PX.toFixed(2)} px`}
-              </Chip>
-            </Group>
-            <Meta className={css.metaGap}>{`基于空间求解 ${basedOn ? runLabel(basedOn) : v.runId} · 全局 RMS ${v.data.global_rms_px.toFixed(2)} px · ${v.data.num_frames} 帧`}</Meta>
-            <Spacer />
-            <Search ref={searchRef} value={q} onChange={setQ} placeholder="筛选…" aria-label="筛选标记：编号、位置" shortcut="/" />
-          </Toolbar>
-          {adopted && v.runId !== adopted.id && (
-            <div className={css.banner}>
-              <Status kind="attention" label="注意" srOnly />
-              <span>{`这份验证基于 ${basedOn ? runLabel(basedOn) : v.runId}，现在采用的是 ${runLabel(adopted)}。重新生成一次才对得上。`}</span>
-            </div>
-          )}
-          <FrameViewer data={v.data} />
-          <Table label="逐标记误差，按平均值从大到小" className={css.tableTop}>
-            <TableBody>
-              <HeadRow cols={COLS}>
-                <span />
-                <span>标记</span>
-                <span>位置</span>
-                <RowEnd>平均</RowEnd>
-                <RowEnd>最大</RowEnd>
-                <RowEnd>出现</RowEnd>
-              </HeadRow>
-              {(["bad", "ok"] as const).map((grp) => {
-                const rows = shown.filter((m) => (grp === "bad") === bad(m));
-                if (!rows.length) return null;
-                const kind = grp === "bad" ? "failed" : "success";
-                const label = grp === "bad" ? "需处理" : "就绪";
-                return [
-                  <GroupRow key={`g-${grp}`} kind={kind} label={label} count={rows.length} />,
-                  ...rows.map((m) => (
-                    <Row key={m.marker_id} cols={COLS} selected={m === sel} onSelect={() => ui.set({ verifySel: m.marker_id, verifyInsp: "marker" })}>
-                      <Status kind={kind} label={label} srOnly />
-                      <RowTitle>{`标记 ${markerNo(m.marker_id)}`}</RowTitle>
-                      <span className={`ry-row__sub ${css.sub}`}>{markerPlace(byId.get(m.marker_id))}</span>
-                      <RowEnd>{`${m.mean_px.toFixed(2)} px`}</RowEnd>
-                      <RowEnd>{`${m.max_px.toFixed(2)} px`}</RowEnd>
-                      <RowEnd>{`${Math.min(m.count, v.data.num_frames)} / ${v.data.num_frames} 帧`}</RowEnd>
-                    </Row>
-                  )),
-                ];
-              })}
-            </TableBody>
-          </Table>
-        </>
-      ) : (
-        <Empty
-          icon="verify"
-          title="还没有验证叠加"
-          actions={
-            <Button variant="primary" icon="play" busy={jobs.verifying} disabled={!adopted} onClick={() => void generate()}>
-              生成验证叠加
-            </Button>
+      <div className="ry-card__body">
+        <Workspace
+          inspector={
+            <VerifyInspector stagePath={stage.path} sel={sel} marker={sel ? byId.get(sel.marker_id) : undefined} data={v?.data ?? null} run={adopted} width={inspW} onClose={() => setInsp(false)} />
           }
+          inspectorOpen={inspOpen}
+          inspectorWidth={inspW}
+          onInspectorWidth={setInspW}
+          minWidth={INSPECTOR_MIN}
+          maxWidth={INSPECTOR_MAX}
         >
-          {adopted
-            ? `把空间求解 ${runLabel(adopted)} 投回采集帧，叠加检测到的位置和投影回来的位置，逐个标记看偏差。`
-            : "先在「空间求解」里做一次求解，再回来生成验证叠加。"}
-        </Empty>
-      )}
-    </Workspace>
+          <Progress on={jobs.verifying} />
+
+          {v ? (
+            <>
+              <Toolbar label="视图：筛选、搜索与显示">
+                <Group label="按结果筛选" fixed>
+                  <Chip pressed={!over} count={all.length} onClick={() => setOver(false)}>
+                    全部标记
+                  </Chip>
+                  <Chip pressed={over} count={all.filter(bad).length} onClick={() => setOver(true)}>
+                    {`超过 ${VERIFY_LIMIT_PX.toFixed(2)} px`}
+                  </Chip>
+                </Group>
+                <Meta className={css.metaGap}>{`基于空间求解 ${basedOn ? runLabel(basedOn) : v.runId} · 全局 RMS ${v.data.global_rms_px.toFixed(2)} px · ${v.data.num_frames} 帧`}</Meta>
+                <Spacer />
+                <Search ref={searchRef} value={q} onChange={setQ} placeholder="筛选…" aria-label="筛选标记：编号、位置" shortcut="/" />
+              </Toolbar>
+              {adopted && v.runId !== adopted.id && (
+                <div className={css.banner}>
+                  <Status kind="attention" label="注意" srOnly />
+                  <span>{`这份验证基于 ${basedOn ? runLabel(basedOn) : v.runId}，现在采用的是 ${runLabel(adopted)}。重新生成一次才对得上。`}</span>
+                </div>
+              )}
+              <FrameViewer data={v.data} />
+              <Table label="逐标记误差，按平均值从大到小" className={css.tableTop}>
+                <TableBody>
+                  <HeadRow cols={COLS}>
+                    <span />
+                    <span>标记</span>
+                    <span>位置</span>
+                    <RowEnd>平均</RowEnd>
+                    <RowEnd>最大</RowEnd>
+                    <RowEnd>出现</RowEnd>
+                  </HeadRow>
+                  {(["bad", "ok"] as const).map((grp) => {
+                    const rows = shown.filter((m) => (grp === "bad") === bad(m));
+                    if (!rows.length) return null;
+                    const kind = grp === "bad" ? "failed" : "success";
+                    const label = grp === "bad" ? "需处理" : "就绪";
+                    return [
+                      <GroupRow key={`g-${grp}`} kind={kind} label={label} count={rows.length} />,
+                      ...rows.map((m) => (
+                        <Row
+                          key={m.marker_id}
+                          cols={COLS}
+                          selected={m === sel}
+                          onSelect={() =>
+                            ui.set({
+                              verifySel: m.marker_id,
+                              verifyInsp: "marker",
+                            })
+                          }
+                        >
+                          <Status kind={kind} label={label} srOnly />
+                          <RowTitle>{`标记 ${markerNo(m.marker_id)}`}</RowTitle>
+                          <span className={`ry-row__sub ${css.sub}`}>{markerPlace(byId.get(m.marker_id))}</span>
+                          <RowEnd>{`${m.mean_px.toFixed(2)} px`}</RowEnd>
+                          <RowEnd>{`${m.max_px.toFixed(2)} px`}</RowEnd>
+                          <RowEnd>{`${Math.min(m.count, v.data.num_frames)} / ${v.data.num_frames} 帧`}</RowEnd>
+                        </Row>
+                      )),
+                    ];
+                  })}
+                </TableBody>
+              </Table>
+            </>
+          ) : (
+            <Empty
+              icon="verify"
+              title="还没有验证叠加"
+              actions={
+                <Button variant="primary" icon="play" busy={jobs.verifying} disabled={!adopted} onClick={() => void generate()}>
+                  生成验证叠加
+                </Button>
+              }
+            >
+              {adopted ? `把空间求解 ${runLabel(adopted)} 投回采集帧，叠加检测到的位置和投影回来的位置，逐个标记看偏差。` : "先在「空间求解」里做一次求解，再回来生成验证叠加。"}
+            </Empty>
+          )}
+        </Workspace>
+      </div>
+    </div>
   );
 }
 
@@ -253,7 +271,9 @@ function FrameViewer({ data }: { data: VerifyData }) {
         {url ? (
           <img className={cover ? css.frameImgCover : css.frameImg} src={url} alt="" onLoad={(e) => setSize([e.currentTarget.naturalWidth, e.currentTarget.naturalHeight])} />
         ) : (
-          <div className={css.frameEmpty}>{frames.isLoading ? "正在读取标注帧…" : unreadable ? "标注帧要重新生成才能看：读取授权只在生成它的那次运行里有效。" : n ? "这一帧读不出来" : "这次验证没有写出标注帧"}</div>
+          <div className={css.frameEmpty}>
+            {frames.isLoading ? "正在读取标注帧…" : unreadable ? "标注帧要重新生成才能看：读取授权只在生成它的那次运行里有效。" : n ? "这一帧读不出来" : "这次验证没有写出标注帧"}
+          </div>
         )}
       </div>
       <div className="volo-viewport__hud" data-at="tl" role="toolbar" aria-label="显示">
@@ -397,7 +417,11 @@ function VerifyInspector({
             <Note kind="failed">
               <>
                 <p>{`平均偏差 ${sel.mean_px.toFixed(2)} px，超过 ${VERIFY_LIMIT_PX.toFixed(2)} px。`}</p>
-                <p>{sel.count < data.num_frames / 2 ? "看到它的帧不多，先补采几个能看清它的机位，再求解一次。" : "多数帧都看到了它还偏，多半是这个标记的实测位置有偏差。重新实测它和旁边的标记，再求解一次。"}</p>
+                <p>
+                  {sel.count < data.num_frames / 2
+                    ? "看到它的帧不多，先补采几个能看清它的机位，再求解一次。"
+                    : "多数帧都看到了它还偏，多半是这个标记的实测位置有偏差。重新实测它和旁边的标记，再求解一次。"}
+                </p>
               </>
             </Note>
             <div className={css.gap20} />
@@ -405,12 +429,28 @@ function VerifyInspector({
         )}
         <Props
           items={[
-            { label: "平均", value: <span className="ry-num">{`${sel.mean_px.toFixed(2)} px`}</span> },
-            { label: "最大", value: <span className="ry-num">{`${sel.max_px.toFixed(2)} px`}</span> },
-            { label: "出现", value: <span className="ry-num">{`${data.num_frames} 帧里的 ${Math.min(sel.count, data.num_frames)} 帧`}</span> },
+            {
+              label: "平均",
+              value: <span className="ry-num">{`${sel.mean_px.toFixed(2)} px`}</span>,
+            },
+            {
+              label: "最大",
+              value: <span className="ry-num">{`${sel.max_px.toFixed(2)} px`}</span>,
+            },
+            {
+              label: "出现",
+              value: <span className="ry-num">{`${data.num_frames} 帧里的 ${Math.min(sel.count, data.num_frames)} 帧`}</span>,
+            },
             { label: "偏移", value: null },
-            { label: "真值", value: ctr ? <span className="ry-mono">{`x ${signedPlain(ctr[0])}  y ${signedPlain(ctr[1])}  z ${signedPlain(ctr[2])} m`}</span> : null },
+            {
+              label: "真值",
+              value: ctr ? <span className="ry-mono">{`x ${signedPlain(ctr[0])}  y ${signedPlain(ctr[1])}  z ${signedPlain(ctr[2])} m`}</span> : null,
+            },
             { label: "阈值", value: `${VERIFY_LIMIT_PX.toFixed(2)} px` },
+            {
+              label: "命令",
+              value: <span className="ry-mono">voloctl ar verify overlay</span>,
+            },
           ]}
         />
       </InspectorBody>
@@ -427,7 +467,11 @@ function ExportPane({ stagePath, run, width, onClose, tabs }: { stagePath: strin
   const [apply, setApply] = useState<"yes" | "no">(delay ? "yes" : "no");
   const defaultOut = run ? joinPath(dirOf(run.result_path)!, `opentrackio_${run.id}.json`) : "";
   const [out, setOut] = useState(defaultOut);
-  const [done, setDone] = useState<{ output: string; samples?: number; applied_delay_ms?: number | null } | null>(null);
+  const [done, setDone] = useState<{
+    output: string;
+    samples?: number;
+    applied_delay_ms?: number | null;
+  } | null>(null);
   const target = out.trim() || defaultOut;
 
   const go = async () => {
@@ -466,7 +510,10 @@ function ExportPane({ stagePath, run, width, onClose, tabs }: { stagePath: strin
               label="延迟"
               block
               options={[
-                { value: "yes", label: delay ? `扣掉 ${signed(delay.data.cameras[0]?.delay_ms ?? 0)} ms` : "扣掉延迟" },
+                {
+                  value: "yes",
+                  label: delay ? `扣掉 ${signed(delay.data.cameras[0]?.delay_ms ?? 0)} ms` : "扣掉延迟",
+                },
                 { value: "no", label: "不扣" },
               ]}
               value={apply}
@@ -481,13 +528,29 @@ function ExportPane({ stagePath, run, width, onClose, tabs }: { stagePath: strin
         <div className={css.gap20} />
         <Props
           items={[
-            { label: "求解", value: run ? <span className="ry-num">{`${runLabel(run)} · 验证 RMS ${run.validation_rms_px?.toFixed(2) ?? "—"} px`}</span> : null },
-            { label: "会话", value: ws.session ? <span className="ry-mono">{baseName(dirOf(ws.session))}</span> : null },
-            { label: "延迟档案", value: delay ? <span className="ry-num">{`${signed(delay.data.cameras[0]?.delay_ms ?? 0)} ms · ${fullTime(delay.at)}`}</span> : null },
+            {
+              label: "求解",
+              value: run ? <span className="ry-num">{`${runLabel(run)} · 验证 RMS ${run.validation_rms_px?.toFixed(2) ?? "—"} px`}</span> : null,
+            },
+            {
+              label: "会话",
+              value: ws.session ? <span className="ry-mono">{baseName(dirOf(ws.session))}</span> : null,
+            },
+            {
+              label: "延迟档案",
+              value: delay ? <span className="ry-num">{`${signed(delay.data.cameras[0]?.delay_ms ?? 0)} ms · ${fullTime(delay.at)}`}</span> : null,
+            },
             ...(done
               ? [
-                  { label: "已写出", value: <span className="ry-mono">{done.output}</span>, action: <IconButton icon="copy" size="sm" label="复制路径" onClick={() => copyText(done.output, "已复制路径")} /> },
-                  { label: "样本", value: done.samples != null ? <span className="ry-num">{`${done.samples} 个`}</span> : null },
+                  {
+                    label: "已写出",
+                    value: <span className="ry-mono">{done.output}</span>,
+                    action: <IconButton icon="copy" size="sm" label="复制路径" onClick={() => copyText(done.output, "已复制路径")} />,
+                  },
+                  {
+                    label: "样本",
+                    value: done.samples != null ? <span className="ry-num">{`${done.samples} 个`}</span> : null,
+                  },
                 ]
               : []),
           ]}

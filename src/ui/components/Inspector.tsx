@@ -39,6 +39,11 @@ export function InspectorHead({ tabs, onClose, meta, title, actions }: Inspector
   );
 }
 
+/** Inspector 内的小节标题（画布 h3：500 13/20 text-tertiary；前面有内容时自动留 24px，后面留 16px）。 */
+export function InspectorLabel({ children }: { children: ReactNode }) {
+  return <h3 className="ry-inspector__label">{children}</h3>;
+}
+
 export function InspectorBody({ children }: { children: ReactNode }) {
   return <div className="ry-inspector__body">{children}</div>;
 }

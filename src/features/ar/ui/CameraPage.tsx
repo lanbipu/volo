@@ -16,6 +16,7 @@ import {
   Fields,
   FieldsTitle,
   GroupRow,
+  Icon,
   HeadRow,
   IconButton,
   Inspector,
@@ -41,7 +42,6 @@ import {
 } from "@/ui";
 import {
   adoptedRun,
-  baseName,
   CONF_LABEL,
   driftLabel,
   fullTime,
@@ -62,7 +62,7 @@ import {
   type LensParam,
 } from "../model/ar";
 import { logItems } from "./hooks";
-import css from "./ar.module.css";
+import css from "./arCamera.module.css";
 
 const LOW_PEAK = 0.6;
 const recordsFor = (ws: ArWorkspace, camId: string) => ws.delay.filter((r) => r.camId === camId || r.camId == null);
@@ -110,18 +110,36 @@ function ArCameraDetail({ camId }: { camId: string }) {
   const crumbs = <Crumbs icon="camera" trail={[{ label: "摄影机", onClick: () => showList("camera") }]} current={cam ? cameraLabel(cam) : "摄影机"} />;
   if (!config || !cam || !path) {
     return (
-      <main className="ry-main">
+      <div className="ry-card__stack">
         <Toolbar loc label="位置与对象操作">
           {crumbs}
         </Toolbar>
-        {config && <Empty icon="camera" title="找不到这台摄影机">它可能属于另一个 Stage，或者已经删除。</Empty>}
-      </main>
+        <div className="ry-card__body">
+          <main className="ry-main">
+            {config && (
+              <Empty icon="camera" title="找不到这台摄影机">
+                它可能属于另一个 Stage，或者已经删除。
+              </Empty>
+            )}
+          </main>
+        </div>
+      </div>
     );
   }
 
   const calibrate = async () => {
     const fps = Number(ui.delayFps);
-    const missing = !adopted ? "先做一次空间求解" : !ws.session ? "先在「空间求解」里选好采集会话" : !ui.delayVideo.trim() ? "选好录制的帧目录" : !ui.delayTracking.trim() ? "选好同一次的追踪数据" : !(fps > 0) ? "填好帧率" : null;
+    const missing = !adopted
+      ? "先做一次空间求解"
+      : !ws.session
+        ? "先在「空间求解」里选好采集会话"
+        : !ui.delayVideo.trim()
+          ? "选好录制的帧目录"
+          : !ui.delayTracking.trim()
+            ? "选好同一次的追踪数据"
+            : !(fps > 0)
+              ? "填好帧率"
+              : null;
     if (missing || !adopted || !ws.session) {
       ui.set({ camInsp: "delay" });
       setInsp(true);
@@ -129,7 +147,14 @@ function ArCameraDetail({ camId }: { camId: string }) {
     }
     ui.set({ camTab: "delay" });
     try {
-      await runDelayCal(path, { session: ws.session, run: adopted, video: ui.delayVideo.trim(), tracking: ui.delayTracking.trim(), fps, camId });
+      await runDelayCal(path, {
+        session: ws.session,
+        run: adopted,
+        video: ui.delayVideo.trim(),
+        tracking: ui.delayTracking.trim(),
+        fps,
+        camId,
+      });
     } catch (e) {
       toast(`延迟校准失败：${errText(e)}`);
     }
@@ -139,14 +164,7 @@ function ArCameraDetail({ camId }: { camId: string }) {
   const tab = ui.camTab;
 
   return (
-    <Workspace
-      inspector={<DelayInspector rec={rec} width={inspW} onClose={() => setInsp(false)} />}
-      inspectorOpen={inspOpen}
-      inspectorWidth={inspW}
-      onInspectorWidth={setInspW}
-      minWidth={INSPECTOR_MIN}
-      maxWidth={INSPECTOR_MAX}
-    >
+    <div className="ry-card__stack">
       <Toolbar loc label="位置与对象操作">
         {crumbs}
         <Spacer />
@@ -157,61 +175,79 @@ function ArCameraDetail({ camId }: { camId: string }) {
         <Sep />
         <InspectorToggle open={inspOpen} onChange={setInsp} />
       </Toolbar>
-      <Progress on={jobs.delaying} />
+      <div className="ry-card__body">
+        <Workspace
+          inspector={<DelayInspector rec={rec} width={inspW} onClose={() => setInsp(false)} />}
+          inspectorOpen={inspOpen}
+          inspectorWidth={inspW}
+          onInspectorWidth={setInspW}
+          minWidth={INSPECTOR_MIN}
+          maxWidth={INSPECTOR_MAX}
+        >
+          <Progress on={jobs.delaying} />
 
-      <div className={`ry-detail ${css.camTop}`}>
-        <div className={`ry-detail__head ${css.camHead}`}>
-          <h1 className="ry-detail__title">{cameraLabel(cam)}</h1>
-          <div className="ry-detail__meta">
-            <Status pill kind={st.kind} label={st.label} />
-            <span className="ry-num">{c0 ? `延迟 ${signed(c0.delay_ms)} ms` : "延迟 —"}</span>
-            <span>镜头随空间求解一起估计</span>
+          <div className={`ry-detail ${css.camTop}`}>
+            <div className="ry-detail__head">
+              <div className="ry-detail__titlerow">
+                <span className="ry-detail__tile" aria-hidden="true">
+                  <Icon name="camera" />
+                </span>
+                <h1 className="ry-detail__title">{cameraLabel(cam)}</h1>
+              </div>
+              <div className="ry-detail__meta">
+                <Status pill kind={st.kind} label={st.label} />
+                <span className="ry-num">{c0 ? `延迟 ${signed(c0.delay_ms)} ms` : "延迟 —"}</span>
+                <span>镜头随空间求解一起估计</span>
+              </div>
+            </div>
+            <div className="ry-detail__tools">
+              <ToolTabs
+                label="摄影机内容"
+                value={tab}
+                onChange={(k) => ui.set({ camTab: k })}
+                tabs={[
+                  { key: "delay", label: "延迟" },
+                  { key: "lens", label: "镜头" },
+                  { key: "source", label: "信号源" },
+                  { key: "history", label: "历史" },
+                ]}
+              />
+            </div>
           </div>
-        </div>
-        <div className="ry-detail__tools">
-          <ToolTabs
-            label="摄影机内容"
-            value={tab}
-            onChange={(k) => ui.set({ camTab: k })}
-            tabs={[
-              { key: "delay", label: "延迟" },
-              { key: "lens", label: "镜头" },
-              { key: "source", label: "信号源" },
-              { key: "history", label: "历史" },
-            ]}
-          />
-        </div>
-      </div>
 
-      {tab === "delay" &&
-        (rec && c0 ? (
-          <DelayView rec={rec} />
-        ) : (
-          <Empty
-            icon="clock"
-            title="还没有校准延迟"
-            actions={
-              <Button variant="primary" icon="play" busy={jobs.delaying} onClick={() => void calibrate()}>
-                开始校准
-              </Button>
-            }
-          >
-            让摄影机来回大幅度摇，录一段画面和追踪，算出追踪比画面早多少。合成时按它推后追踪数据，虚拟物体才不会在摇镜头时“飘”。
-          </Empty>
-        ))}
-      {tab === "lens" && <LensView resultPath={adopted?.result_path ?? null} runName={adopted ? runLabel(adopted) : null} />}
-      {tab === "source" && <SourceView cam={cam} live={jobs.delaying} />}
-      {tab === "history" && (
-        <DelayHistory
-          records={records}
-          current={rec}
-          onPick={(r) => {
-            patchWs(path, (w) => ({ delay: [r, ...w.delay.filter((x) => x !== r)] }));
-            ui.set({ camTab: "delay" });
-          }}
-        />
-      )}
-    </Workspace>
+          {tab === "delay" &&
+            (rec && c0 ? (
+              <DelayView rec={rec} />
+            ) : (
+              <Empty
+                icon="clock"
+                title="还没有校准延迟"
+                actions={
+                  <Button variant="primary" icon="play" busy={jobs.delaying} onClick={() => void calibrate()}>
+                    开始校准
+                  </Button>
+                }
+              >
+                让摄影机来回大幅度摇，录一段画面和追踪，算出追踪比画面早多少。合成时按它推后追踪数据，虚拟物体才不会在摇镜头时“飘”。
+              </Empty>
+            ))}
+          {tab === "lens" && <LensView resultPath={adopted?.result_path ?? null} runName={adopted ? runLabel(adopted) : null} />}
+          {tab === "source" && <SourceView cam={cam} live={jobs.delaying} />}
+          {tab === "history" && (
+            <DelayHistory
+              records={records}
+              current={rec}
+              onPick={(r) => {
+                patchWs(path, (w) => ({
+                  delay: [r, ...w.delay.filter((x) => x !== r)],
+                }));
+                ui.set({ camTab: "delay" });
+              }}
+            />
+          )}
+        </Workspace>
+      </div>
+    </div>
   );
 }
 
@@ -238,9 +274,17 @@ function DelayView({ rec }: { rec: DelayRecord }) {
   return (
     <>
       <div className={`volo-viewport ${css.delayView}`}>
-        <svg className="volo-viewport__canvas" viewBox="0 0 840 360" preserveAspectRatio="none" role="img" aria-label={`延迟校准：横轴是时间差，从负 ${S} 到正 ${S} 毫秒；最吻合的时间差是 ${signed(c.delay_ms)} 毫秒`}>
+        <svg
+          className="volo-viewport__canvas"
+          viewBox="0 0 840 360"
+          preserveAspectRatio="none"
+          role="img"
+          aria-label={`延迟校准：横轴是时间差，从负 ${S} 到正 ${S} 毫秒；最吻合的时间差是 ${signed(c.delay_ms)} 毫秒`}
+        >
           <path className="volo-scene-grid" d={`M${X0} ${Y_BASE}h${X1 - X0}${ticks.map((t) => `M${x(t)} 60v240`).join("")}M${X0} 180h${X1 - X0}`} />
-          {c.sigma_ms != null && c.sigma_ms > 0 && <rect className={css.delayBand} x={x(c.delay_ms - c.sigma_ms)} y={60} width={Math.max(1, x(c.delay_ms + c.sigma_ms) - x(c.delay_ms - c.sigma_ms))} height={Y_BASE - 60} />}
+          {c.sigma_ms != null && c.sigma_ms > 0 && (
+            <rect className={css.delayBand} x={x(c.delay_ms - c.sigma_ms)} y={60} width={Math.max(1, x(c.delay_ms + c.sigma_ms) - x(c.delay_ms - c.sigma_ms))} height={Y_BASE - 60} />
+          )}
           <path className="volo-scene-shape is-selected" d={`M${px} ${py - 10}V${Y_BASE}`} />
           <circle className="volo-scene-shape is-selected" cx={px} cy={py} r="5" />
           <text className="volo-scene-text" x={px + 24} y={py - 14}>{`${signed(c.delay_ms)} ms`}</text>
@@ -321,12 +365,24 @@ function LensView({ resultPath, runName }: { resultPath: string | null; runName:
       <Props
         items={[
           { label: "焦距", value: lp(le.focal_length_mm, " mm", 2) },
-          { label: "主点偏移", value: pp ? <span className="ry-num">{`${num(pp[0].value, 3)}, ${num(pp[1].value, 3)} mm`}</span> : null },
+          {
+            label: "主点偏移",
+            value: pp ? <span className="ry-num">{`${num(pp[0].value, 3)}, ${num(pp[1].value, 3)} mm`}</span> : null,
+          },
           { label: "k1", value: lp(le.distortion_k1, "", 4) },
           { label: "k2", value: lp(le.distortion_k2, "", 4) },
-          { label: "置信度", value: le.confidence ? (CONF_LABEL[le.confidence]?.replace("置信度", "") ?? le.confidence) : null },
-          { label: "RMS", value: le.spatial_only_rms_px != null && le.refined_rms_px != null ? <span className="ry-num">{`${le.spatial_only_rms_px.toFixed(2)} → ${le.refined_rms_px.toFixed(2)} px`}</span> : null },
-          { label: "提醒", value: le.identifiability_flags?.length ? le.identifiability_flags.join("、") : null },
+          {
+            label: "置信度",
+            value: le.confidence ? (CONF_LABEL[le.confidence]?.replace("置信度", "") ?? le.confidence) : null,
+          },
+          {
+            label: "RMS",
+            value: le.spatial_only_rms_px != null && le.refined_rms_px != null ? <span className="ry-num">{`${le.spatial_only_rms_px.toFixed(2)} → ${le.refined_rms_px.toFixed(2)} px`}</span> : null,
+          },
+          {
+            label: "提醒",
+            value: le.identifiability_flags?.length ? le.identifiability_flags.join("、") : null,
+          },
         ]}
       />
     </section>
@@ -429,7 +485,13 @@ function DelayInspector({ rec, width, onClose }: { rec: DelayRecord | null; widt
     );
   }
   const c = rec?.data.cameras[0] ?? null;
-  const k = jobs.delaying ? { kind: "running" as const, label: "正在校准" } : c ? (c.confidence < LOW_PEAK ? { kind: "attention" as const, label: "峰不明显" } : { kind: "success" as const, label: "成功" }) : { kind: "queued" as const, label: "未校准" };
+  const k = jobs.delaying
+    ? { kind: "running" as const, label: "正在校准" }
+    : c
+      ? c.confidence < LOW_PEAK
+        ? { kind: "attention" as const, label: "峰不明显" }
+        : { kind: "success" as const, label: "成功" }
+      : { kind: "queued" as const, label: "未校准" };
   const browse = async (key: "delayVideo" | "delayTracking") => {
     const p = key === "delayVideo" ? await pickDirectory().catch(() => null) : await pickFile("追踪数据", ["jsonl", "json", "csv"]).catch(() => null);
     if (p) ui.set({ [key]: p });
@@ -449,9 +511,7 @@ function DelayInspector({ rec, width, onClose }: { rec: DelayRecord | null; widt
       />
       <InspectorBody>
         <p className={css.leadTight}>合成时把追踪数据推后这么多，虚拟物体才不会在摇镜头时“飘”。导出 OpenTrackIO 时可以选择是否已经扣掉它。</p>
-        {c?.boundary_hit && (
-          <p className={css.errText}>{`峰落在搜索范围边上（±${c.search_ms ?? 200} ms），这次结果不可信。`}</p>
-        )}
+        {c?.boundary_hit && <p className={css.errText}>{`峰落在搜索范围边上（±${c.search_ms ?? 200} ms），这次结果不可信。`}</p>}
         <Fields>
           <FieldsTitle>下一次校准</FieldsTitle>
           <Field label="用什么" inline>
@@ -485,9 +545,18 @@ function DelayInspector({ rec, width, onClose }: { rec: DelayRecord | null; widt
         <p className={`volo-field__hint ${css.hintGap}`}>录的时候让摄影机来回摇，幅度要大。动得太少，峰不明显，算出来的延迟不可信。现场采集还没接入。</p>
         <Props
           items={[
-            { label: "镜头", value: "随空间求解一起估计，只对那一次有效。可复用的镜头档案还没接入。" },
-            { label: "档案", value: rec ? <span className="ry-mono">{baseName(rec.path)}</span> : null },
-            { label: "完成于", value: rec ? <span className="ry-num">{fullTime(rec.at)}</span> : null },
+            {
+              label: "镜头",
+              value: "随空间求解一起估计，只对那一次有效。可复用的镜头档案还没接入。",
+            },
+            {
+              label: "完成于",
+              value: rec ? <span className="ry-num">{fullTime(rec.at)}</span> : null,
+            },
+            {
+              label: "命令",
+              value: <span className="ry-mono">voloctl ar delay calibrate</span>,
+            },
           ]}
         />
       </InspectorBody>

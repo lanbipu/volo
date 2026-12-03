@@ -12,4 +12,5 @@ export * from "./components/Splitter";
 export * from "./components/Feedback";
 export * from "./components/Controls";
 export * from "./components/Confirm";
+export * from "./components/Viewport";
 export { Workspace, InspectorToggle } from "./layout/Workspace";

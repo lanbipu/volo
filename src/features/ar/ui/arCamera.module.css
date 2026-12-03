@@ -1,0 +1,91 @@
+/* 舞台 AR · 摄影机延迟校准（设计帧：AR · 摄影机延迟校准）的页面结构补丁，颜色只取 token。 */
+
+.camTop {
+  flex: none;
+  padding-bottom: var(--space-2);
+  gap: var(--space-3);
+}
+
+.delayView {
+  flex: none;
+  height: 360px;
+  margin-bottom: 0;
+}
+
+.delayBand {
+  fill: var(--surface-hover);
+}
+
+.keySelectedSolid {
+  border-color: var(--text-primary);
+  background: var(--surface-selected);
+}
+
+.stats {
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-6);
+  padding: var(--space-5) var(--ry-pad) var(--space-6);
+}
+
+.stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.statValue {
+  font: 500 20px/28px var(--font-sans);
+  color: var(--text-primary);
+}
+
+.statUnit {
+  font: 400 13px/20px var(--font-sans);
+  color: var(--text-tertiary);
+}
+
+.statNote {
+  white-space: normal;
+}
+
+.pane {
+  max-width: 560px;
+  padding: var(--space-2) var(--ry-pad) var(--space-6);
+}
+
+.lead {
+  margin: 0 0 var(--space-5);
+  color: var(--text-secondary);
+  font: 400 12px/18px var(--font-sans);
+}
+
+.leadTight {
+  margin: 0 0 var(--space-4);
+}
+
+.errText {
+  margin: var(--space-4) 0 0;
+  color: var(--status-failed);
+}
+
+.pathRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.pathRow > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.hintGap {
+  margin: var(--space-2) 0 var(--space-5);
+}
+
+.tagCurrent {
+  flex: none;
+  color: var(--text-primary);
+}

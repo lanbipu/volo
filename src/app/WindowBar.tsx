@@ -32,7 +32,7 @@ export function WindowBar({ onOpenPalette }: { onOpenPalette: () => void }) {
             <i />
             <i />
           </span>
-          <IconButton icon="sidebar" label="展开导航" pressed={false} onClick={toggleSide} />
+          <IconButton tone="nav" icon="sidebar" label="展开导航" pressed={false} onClick={toggleSide} />
         </>
       )}
       <div className="ry-tabs" role="tablist" aria-label="已打开的对象">
@@ -57,10 +57,10 @@ export function WindowBar({ onOpenPalette }: { onOpenPalette: () => void }) {
           </button>
         ))}
       </div>
-      <IconButton icon="plus" label="打开对象" onClick={onOpenPalette} />
-      <span className="ry-toolbar__spacer" data-tauri-drag-region />
-      <IconButton icon="density" label="切换密度：舒适 / 紧凑" onClick={() => setDensity(density === "comfortable" ? "compact" : "comfortable")} />
-      <IconButton icon="sun" label="切换主题：深色 / 浅色" onClick={() => setTheme(theme === "dark" ? "light" : "dark")} />
+      <IconButton tone="nav" icon="plus" label="打开对象" onClick={onOpenPalette} />
+      <span className="ry-windowbar__spacer" data-tauri-drag-region />
+      <IconButton tone="nav" icon="density" label="切换密度：舒适 / 紧凑" onClick={() => setDensity(density === "comfortable" ? "compact" : "comfortable")} />
+      <IconButton tone="nav" icon={theme === "dark" ? "moon" : "sun"} label="切换主题：深色 / 浅色" onClick={() => setTheme(theme === "dark" ? "light" : "dark")} />
     </div>
   );
 }

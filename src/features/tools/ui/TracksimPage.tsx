@@ -18,6 +18,7 @@ import {
   Inspector,
   InspectorBody,
   InspectorHead,
+  InspectorLabel,
   InspectorToggle,
   Meta,
   Meter,
@@ -54,6 +55,8 @@ import {
 import css from "./tools.module.css";
 
 const baseName = (p: string) => p.split(/[\\/]/).pop() ?? p;
+const commandLine = (s: TracksimSettings) =>
+  ["tracksim run", `--source ${s.source}`, s.source !== "controller" && s.file ? baseName(s.file) : "", `--protocol ${s.protocol}`].filter(Boolean).join(" ");
 const num = (v: number, d: number) => (v < 0 ? `−${Math.abs(v).toFixed(d)}` : v.toFixed(d));
 const mmss = (s: number) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${(s % 60).toFixed(1).padStart(4, "0")}`;
 
@@ -313,11 +316,11 @@ function TrackViewer({ preview, previewError, trail, pose }: { preview: TrackPre
       </div>
       <div className="volo-viewport__hud volo-viewport__hud--col" data-at="tr" role="toolbar" aria-label="视角与显示">
         <IconButton
-          icon="fit"
+          icon="frame"
           label="框住整条轨迹"
           onClick={() => setFollow(false)}
         />
-        <IconButton icon="camera" label="跟随摄影机" pressed={follow} disabled={!pose} onClick={() => setFollow((f) => !f)} />
+        <IconButton icon="eye" label="跟随摄影机" pressed={follow} disabled={!pose} onClick={() => setFollow((f) => !f)} />
       </div>
       <div className="volo-viewport__readout" data-at="bl">
         <span>{`网格 ${step} m`}</span>
@@ -565,6 +568,9 @@ function TracksimInspector({ width, onClose, live }: { width: number; onClose: (
           <SwitchRow title="循环播放" checked={s.loop && s.source !== "controller"} disabled={live || s.source === "controller"} onChange={(v) => set({ loop: v })} />
           <SwitchRow title="结束时保持最后一帧" desc="tracksim 还不支持：播完就停止发包，接收端会显示信号丢失。" checked={false} disabled onChange={() => {}} />
         </Fields>
+        <div className={css.gap20} />
+        <InspectorLabel>属性</InspectorLabel>
+        <Props items={[{ label: "命令", value: <span className="ry-mono">{commandLine(s)}</span> }]} />
       </InspectorBody>
     </Inspector>
   );

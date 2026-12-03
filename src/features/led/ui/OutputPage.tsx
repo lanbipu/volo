@@ -16,6 +16,7 @@ import {
   Inspector,
   InspectorBody,
   InspectorHead,
+  InspectorLabel,
   InspectorToggle,
   Meta,
   Note,
@@ -99,16 +100,20 @@ function OutputMain() {
   const crumbs = <Crumbs icon="output" current="上屏" />;
   if (!stage || !config) {
     return (
-      <main className="ry-main">
+      <div className="ry-card__stack">
         <Toolbar loc label="位置与对象操作">
           {crumbs}
         </Toolbar>
-        {!loading && (
-          <Empty icon="stage" title="还没有打开 Stage">
-            打开一个 Stage 之后才能把画面送上屏幕。
-          </Empty>
-        )}
-      </main>
+        <div className="ry-card__body">
+          <main className="ry-main">
+            {!loading && (
+              <Empty icon="stage" title="还没有打开 Stage">
+                打开一个 Stage 之后才能把画面送上屏幕。
+              </Empty>
+            )}
+          </main>
+        </div>
+      </div>
     );
   }
 
@@ -149,14 +154,7 @@ function OutputMain() {
   const picture: Picture | null = target === "local" ? (local ? "pattern" : null) : sess.phase === "idle" ? null : sess.picture;
 
   return (
-    <Workspace
-      inspector={sel && <NodeInspector v={sel} width={inspW} tab={tab} onTab={setTab} onClose={() => setInsp(false)} runs={runs.data} onOpenMachine={(m) => openObject("machines", machineTab(m))} onPreflight={() => topo && act(runPreflight(path!, config, topo), "预检通过")} busy={busy} />}
-      inspectorOpen={inspOpen && !!sel}
-      inspectorWidth={inspW}
-      onInspectorWidth={setInspW}
-      minWidth={INSPECTOR_MIN}
-      maxWidth={INSPECTOR_MAX}
-    >
+    <div className="ry-card__stack">
       <Toolbar loc label="位置与对象操作">
         {crumbs}
         {statusPill}
@@ -176,111 +174,121 @@ function OutputMain() {
         <Sep />
         <InspectorToggle open={inspOpen} onChange={setInsp} />
       </Toolbar>
-
-      <Toolbar label="视图：输出目标与画面">
-        <Meta>目标</Meta>
-        <Seg
-          label="输出目标"
-          options={[
-            { value: "cluster", label: "nDisplay 集群" },
-            { value: "local", label: "本机显示器" },
-          ]}
-          value={target}
-          onChange={setTarget}
-        />
-        <Sep />
-        <Meta>画面</Meta>
-        <Group label="当前画面">
-          {(["black", "pattern", "sequence"] as const).map((p) => (
-            <Chip key={p} pressed={picture === p} disabled={busy || p === "sequence" || (target === "cluster" && sess.phase === "idle")} onClick={() => pickPicture(p)}>
-              {picture === p && <Icon name="check" size="sm" className={css.chipIcon} />}
-              {PIC_LABEL[p]}
-            </Chip>
-          ))}
-        </Group>
-        <Spacer />
-        <Button variant="ghost" icon="sliders" onClick={editTopo}>
-          编辑拓扑
-        </Button>
-      </Toolbar>
-
-      {!topo ? (
-        <Empty
-          icon="output"
-          title="这个 Stage 还没有输出拓扑"
-          actions={
-            <Button variant="primary" icon="sliders" onClick={editTopo}>
+      <div className="ry-card__body">
+        <Workspace
+          inspector={sel && <NodeInspector v={sel} width={inspW} tab={tab} onTab={setTab} onClose={() => setInsp(false)} runs={runs.data} onOpenMachine={(m) => openObject("machines", machineTab(m))} onPreflight={() => topo && act(runPreflight(path!, config, topo), "预检通过")} busy={busy} />}
+          inspectorOpen={inspOpen && !!sel}
+          inspectorWidth={inspW}
+          onInspectorWidth={setInspW}
+          minWidth={INSPECTOR_MIN}
+          maxWidth={INSPECTOR_MAX}
+        >
+          <Toolbar label="视图：输出目标与画面">
+            <Meta>目标</Meta>
+            <Seg
+              label="输出目标"
+              options={[
+                { value: "cluster", label: "nDisplay 集群" },
+                { value: "local", label: "本机显示器" },
+              ]}
+              value={target}
+              onChange={setTarget}
+            />
+            <Sep />
+            <Meta>画面</Meta>
+            <Group label="当前画面">
+              {(["black", "pattern", "sequence"] as const).map((p) => (
+                <Chip key={p} pressed={picture === p} disabled={busy || p === "sequence" || (target === "cluster" && sess.phase === "idle")} onClick={() => pickPicture(p)}>
+                  {picture === p && <Icon name="check" size="sm" className={css.chipIcon} />}
+                  {PIC_LABEL[p]}
+                </Chip>
+              ))}
+            </Group>
+            <Spacer />
+            <Button variant="ghost" icon="sliders" onClick={editTopo}>
               编辑拓扑
             </Button>
-          }
-        >
-          先定好哪几台渲染机、各自从复合画布上输出哪一块，才能把画面送上屏幕。
-        </Empty>
-      ) : (
-        <div className={css.scroll}>
-          {target === "local" && <Note style={{ margin: "0 24px 12px" }}>本机显示器只放一块屏幕的测试图：选中下面的节点就换成它驱动的那块屏幕（现在是 {localScreen ?? "—"}）。</Note>}
-          <section aria-label="输出拓扑" className={css.topoSection}>
-            <h2 className={css.topoHead}>拓扑 · {views.every((v) => v.screens.length === 1) && views.length === comp.screens.length ? "每块屏幕由一个节点驱动" : `${views.length} 个节点 · ${comp.screens.length} 块屏幕`}</h2>
-            <div className={css.topoCards}>
-              {views.map((v) => {
-                const r = rectOf(v.n);
-                return (
-                  <button
-                    key={v.n.node_id}
-                    type="button"
-                    aria-pressed={v === sel}
-                    className={css.topoCard}
-                    style={{ flex: `${Math.max(1, r.w)} 1 0`, aspectRatio: `${Math.max(1, r.w)} / ${Math.max(1, r.h)}` }}
-                    onClick={() => setSelId(v.n.node_id)}
-                  >
-                    <span className={css.topoCardHead}>
-                      <span className={css.topoCardName}>{v.screens.join("、") || v.n.node_id}</span>
-                      {v.n.primary && <span className="ry-tag">Primary</span>}
-                    </span>
-                    <span className={css.topoCardMeta}>
-                      <span className="ry-mono">
-                        {v.n.node_id} · {v.n.machine.hostname || v.n.machine.ip || "未指定机器"}
-                      </span>
-                      <span className="ry-mono">
-                        {r.w} × {r.h}
-                      </span>
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
+          </Toolbar>
 
-          <Table label="输出节点">
-            <HeadRow cols={COLS}>
-              <span />
-              <span>节点</span>
-              <span>机器</span>
-              <span>屏幕</span>
-              <span>视口</span>
-              <span>窗口</span>
-              <span className="ry-row__end">同步</span>
-            </HeadRow>
-            <TableBody>
-              {views.map((v) => {
-                const r = rectOf(v.n);
-                return (
-                  <Row key={v.n.node_id} cols={COLS} selected={v === sel} onSelect={() => setSelId(v.n.node_id)}>
-                    <Status kind={v.kind} label={v.label} srOnly />
-                    <span className={`ry-mono ${css.dim}`}>{v.n.node_id}</span>
-                    <RowTitle>{v.n.machine.hostname || v.n.machine.ip || "未指定机器"}</RowTitle>
-                    <span>{v.screens.join("、") || "—"}</span>
-                    <span className="ry-mono">{`${r.x},${r.y} · ${r.w}×${r.h}`}</span>
-                    <span>{windowText(v.n)}</span>
-                    <span className="ry-row__end">{RENDER_SYNC_LABEL[topo.render_sync ?? "ethernet_barrier"]}</span>
-                  </Row>
-                );
-              })}
-            </TableBody>
-          </Table>
-        </div>
-      )}
-    </Workspace>
+          {!topo ? (
+            <Empty
+              icon="output"
+              title="这个 Stage 还没有输出拓扑"
+              actions={
+                <Button variant="primary" icon="sliders" onClick={editTopo}>
+                  编辑拓扑
+                </Button>
+              }
+            >
+              先定好哪几台渲染机、各自从复合画布上输出哪一块，才能把画面送上屏幕。
+            </Empty>
+          ) : (
+            <div className={css.scroll}>
+              {target === "local" && <Note style={{ margin: "0 24px 12px" }}>本机显示器只放一块屏幕的测试图：选中下面的节点就换成它驱动的那块屏幕（现在是 {localScreen ?? "—"}）。</Note>}
+              <section aria-label="输出拓扑" className={css.topoSection}>
+                <h2 className={css.topoHead}>拓扑 · {views.every((v) => v.screens.length === 1) && views.length === comp.screens.length ? "每块屏幕由一个节点驱动" : `${views.length} 个节点 · ${comp.screens.length} 块屏幕`}</h2>
+                <div className={css.topoCards}>
+                  {views.map((v) => {
+                    const r = rectOf(v.n);
+                    return (
+                      <button
+                        key={v.n.node_id}
+                        type="button"
+                        aria-pressed={v === sel}
+                        className={css.topoCard}
+                        style={{ flex: `${Math.max(1, r.w)} 1 0`, aspectRatio: `${Math.max(1, r.w)} / ${Math.max(1, r.h)}` }}
+                        onClick={() => setSelId(v.n.node_id)}
+                      >
+                        <span className={css.topoCardHead}>
+                          <span className={css.topoCardName}>{v.screens.join("、") || v.n.node_id}</span>
+                          {v.n.primary && <span className="ry-tag">Primary</span>}
+                        </span>
+                        <span className={css.topoCardMeta}>
+                          <span className="ry-mono">
+                            {v.n.node_id} · {v.n.machine.hostname || v.n.machine.ip || "未指定机器"}
+                          </span>
+                          <span className="ry-mono">
+                            {r.w} × {r.h}
+                          </span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+
+              <Table label="输出节点">
+                <HeadRow cols={COLS}>
+                  <span />
+                  <span>节点</span>
+                  <span>机器</span>
+                  <span>屏幕</span>
+                  <span>视口</span>
+                  <span>窗口</span>
+                  <span className="ry-row__end">同步</span>
+                </HeadRow>
+                <TableBody>
+                  {views.map((v) => {
+                    const r = rectOf(v.n);
+                    return (
+                      <Row key={v.n.node_id} cols={COLS} selected={v === sel} onSelect={() => setSelId(v.n.node_id)}>
+                        <Status kind={v.kind} label={v.label} srOnly />
+                        <span className={`ry-mono ${css.dim}`}>{v.n.node_id}</span>
+                        <RowTitle>{v.n.machine.hostname || v.n.machine.ip || "未指定机器"}</RowTitle>
+                        <span>{v.screens.join("、") || "—"}</span>
+                        <span className="ry-mono">{`${r.x},${r.y} · ${r.w}×${r.h}`}</span>
+                        <span>{windowText(v.n)}</span>
+                        <span className="ry-row__end">{RENDER_SYNC_LABEL[topo.render_sync ?? "ethernet_barrier"]}</span>
+                      </Row>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </div>
+          )}
+        </Workspace>
+      </div>
+    </div>
   );
 }
 
@@ -346,6 +354,7 @@ function NodeInspector({ v, width, tab, onTab, onClose, runs, onOpenMachine, onP
       <InspectorBody>
         {tab === "node" && (
           <>
+            <InspectorLabel>属性</InspectorLabel>
             <Props
               items={[
                 { label: "机器", value: <span className="ry-mono">{[n.machine.hostname, n.machine.ip].filter(Boolean).join(" · ") || "—"}</span> },

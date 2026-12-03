@@ -7,7 +7,7 @@ import { errText, toast } from "@/lib/toast";
 import { Button, Check, CommandLine, Dialog, DialogBody, Field, Fields, Icon, IconButton, Menu, MenuItem, Seg, TextInput } from "@/ui";
 import { useDiscover } from "../model/projects";
 import { useScanRoots } from "../model/scanRoots";
-import css from "./cache.module.css";
+import css from "./projects.module.css";
 
 const isOffline = (m: Machine) => (m.status || "").toLowerCase().includes("offline");
 
@@ -40,7 +40,7 @@ export function ProjectScanDialog({ machines, onClose }: { machines: Machine[]; 
   return (
     <Dialog
       title="扫描工程"
-      width={500}
+      width={750}
       onClose={onClose}
       actions={
         <>
@@ -71,71 +71,81 @@ export function ProjectScanDialog({ machines, onClose }: { machines: Machine[]; 
       }
     >
       <DialogBody>在机器上查找 .uproject。只读取，不改动磁盘上的任何文件。</DialogBody>
-      <Fields style={{ marginTop: 16 }}>
-        <Field label="范围" hint={offline.length ? `${offline.map((m) => m.hostname).join("、")} 离线，这次不会扫到。它上次的记录保留。` : undefined}>
-          <Seg
-            block
-            label="范围"
-            value={scope}
-            onChange={setScope}
-            options={[
-              { value: "all", label: `全部在线机器 · ${online.length} 台` },
-              { value: "pick", label: "选择机器…" },
-            ]}
-          />
-        </Field>
-        {scope === "pick" && (
-          <div className={css.checkCol}>
-            {online.map((m) => (
-              <Check key={m.id} checked={picked.includes(m.id as number)} onChange={(on) => setPicked(on ? [...picked, m.id as number] : picked.filter((x) => x !== m.id))}>
-                {m.hostname}
-              </Check>
-            ))}
-          </div>
-        )}
-        <Field label="在这些目录里找" hint="每台机器都在这几个目录里找。某台机器上没有这个目录就跳过。">
-          {roots.length > 0 && (
-            <ul className={css.rootList}>
-              {roots.map((r) => {
-                const fav = favorites.includes(r);
-                return (
-                  <li key={r} className={css.rootItem}>
-                    <Icon name="project" size="sm" />
-                    <span className={`ry-mono ${css.rootPath}`}>{r}</span>
-                    <IconButton size="sm" icon="star" label={fav ? "从常用中移除" : "设为常用"} pressed={fav} onClick={() => toggleFav(r)} />
-                    <IconButton size="sm" icon="close" label="移除这个目录" onClick={() => setRoots(roots.filter((x) => x !== r))} />
-                  </li>
-                );
-              })}
-            </ul>
+      <div className={css.dialogFields}>
+        <Fields>
+          <Field label="范围" hint={offline.length ? `${offline.map((m) => m.hostname).join("、")} 离线，这次不会扫到。它上次的记录保留。` : undefined}>
+            <Seg
+              block
+              label="范围"
+              value={scope}
+              onChange={setScope}
+              options={[
+                { value: "all", label: `全部在线机器 · ${online.length} 台` },
+                { value: "pick", label: "选择机器…" },
+              ]}
+            />
+          </Field>
+          {scope === "pick" && (
+            <div className={css.checkCol}>
+              {online.map((m) => (
+                <Check key={m.id} checked={picked.includes(m.id as number)} onChange={(on) => setPicked(on ? [...picked, m.id as number] : picked.filter((x) => x !== m.id))}>
+                  {m.hostname}
+                </Check>
+              ))}
+            </div>
           )}
-          <div className={`${css.netRow} ${roots.length ? css.mt6 : ""}`}>
-            <TextInput mono value={input} onChange={setInput} boxStyle={{ flex: 1 }} placeholder="输入路径，或点右边逐级选择" aria-label="添加搜索目录" onKeyDown={(e) => e.key === "Enter" && addRoot(input)} />
-            <Button ref={browseRef} icon="project" onClick={browse} aria-haspopup="menu" aria-expanded={dirs != null}>
-              浏览…
-            </Button>
-            {dirs && (
-              <Menu anchor={browseRef} onClose={() => setDirs(null)} label="选择目录" alignEnd width={260}>
-                {input.trim() && (
-                  <MenuItem icon="check" onSelect={() => (addRoot(input), setDirs(null))}>
-                    添加 {input.trim()}
-                  </MenuItem>
-                )}
-                {dirs.length === 0 && (
-                  <MenuItem disabled onSelect={() => undefined}>
-                    这一层没有子目录
-                  </MenuItem>
-                )}
-                {dirs.map((d) => (
-                  <MenuItem key={d} icon="folder" onSelect={() => (setInput(d), setDirs(null))}>
-                    {d}
-                  </MenuItem>
-                ))}
-              </Menu>
+          <Field label="在这些目录里找" hint="每台机器都在这几个目录里找。某台机器上没有这个目录就跳过。">
+            {roots.length > 0 && (
+              <ul className={css.rootList}>
+                {roots.map((r) => {
+                  const fav = favorites.includes(r);
+                  return (
+                    <li key={r} className={css.rootItem}>
+                      <Icon name="project" size="sm" />
+                      <span className={`ry-mono ${css.rootPath}`}>{r}</span>
+                      <IconButton size="sm" icon="star" label={fav ? "从常用中移除" : "设为常用"} pressed={fav} onClick={() => toggleFav(r)} />
+                      <IconButton size="sm" icon="close" label="移除这个目录" onClick={() => setRoots(roots.filter((x) => x !== r))} />
+                    </li>
+                  );
+                })}
+              </ul>
             )}
-          </div>
-        </Field>
-      </Fields>
+            <div className={`${css.netRow} ${roots.length ? css.mt6 : ""}`}>
+              <TextInput
+                mono
+                value={input}
+                onChange={setInput}
+                boxStyle={{ flex: 1 }}
+                placeholder="输入路径，或点右边逐级选择"
+                aria-label="添加搜索目录"
+                onKeyDown={(e) => e.key === "Enter" && addRoot(input)}
+              />
+              <Button ref={browseRef} icon="project" onClick={browse} aria-haspopup="menu" aria-expanded={dirs != null}>
+                浏览…
+              </Button>
+              {dirs && (
+                <Menu anchor={browseRef} onClose={() => setDirs(null)} label="选择目录" alignEnd width={260}>
+                  {input.trim() && (
+                    <MenuItem icon="check" onSelect={() => (addRoot(input), setDirs(null))}>
+                      添加 {input.trim()}
+                    </MenuItem>
+                  )}
+                  {dirs.length === 0 && (
+                    <MenuItem disabled onSelect={() => undefined}>
+                      这一层没有子目录
+                    </MenuItem>
+                  )}
+                  {dirs.map((d) => (
+                    <MenuItem key={d} icon="folder" onSelect={() => (setInput(d), setDirs(null))}>
+                      {d}
+                    </MenuItem>
+                  ))}
+                </Menu>
+              )}
+            </div>
+          </Field>
+        </Fields>
+      </div>
       <CommandLine command={cmd} />
     </Dialog>
   );

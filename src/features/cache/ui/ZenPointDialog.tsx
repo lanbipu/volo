@@ -61,7 +61,7 @@ export function ZenPointDialog({
   return (
     <Dialog
       title={`把 ${online.length} 台机器指向 Zen`}
-      width={500}
+      width={750}
       onClose={onClose}
       actions={
         <>

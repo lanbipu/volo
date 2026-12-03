@@ -19,6 +19,7 @@ import {
   Inspector,
   InspectorBody,
   InspectorHead,
+  InspectorLabel,
   InspectorToggle,
   Menu,
   MenuItem,
@@ -44,7 +45,7 @@ import { dirOf, dur, EXPORT_TARGETS, fullTime, runTab, shortTime, useExportRun, 
 import { currentRun, runSource, useLedStage, useRunReport, useRuns } from "../model/screens";
 import { CameraRig, frame, Viewport, type SceneEntry } from "../viewport/Viewport";
 import { RebuildNewDialog } from "./RebuildNewDialog";
-import css from "./led.module.css";
+import css from "./rebuild.module.css";
 
 const COLS = "16px 36px minmax(160px, 1fr) max-content 84px 64px 84px";
 
@@ -391,10 +392,11 @@ function RunInspector({ run, config, width, onClose, path, onOpen }: { run: Reco
       <InspectorBody>
         {tab === "report" && (
           <>
+            <InspectorLabel>属性</InspectorLabel>
             <Props items={facts.items} />
             {facts.warnings.length > 0 && (
               <>
-                <h3 className={css.subHead}>提醒</h3>
+                <InspectorLabel>提醒</InspectorLabel>
                 <Activity style={{ gap: 10 }} items={facts.warnings.map((w, i) => ({ key: String(i), icon: "attention", iconColor: "var(--volo-attention)", text: w }))} />
               </>
             )}

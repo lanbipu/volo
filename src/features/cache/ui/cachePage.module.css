@@ -1,5 +1,12 @@
 /* 集群 › 缓存（设计：Cache / CachePak / CacheLegacy / CacheZenSettings）。值取自设计稿内联样式。 */
 
+/* 详情页头：ry-detail 不撑满（沿用类默认 40px 顶距与 gap） */
+.detailTop {
+  flex: none;
+  padding-bottom: 8px;
+  gap: 12px;
+}
+
 /* Zen 页四个指标 */
 .metrics {
   display: grid;

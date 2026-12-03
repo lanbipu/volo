@@ -29,6 +29,9 @@ export const PAGE_IDS: readonly PageId[] = [
   "machines", "projects", "cache", "pso", "keyer", "tracksim", "settings",
 ];
 
+/** 属于某个 Stage 的页面：它们的对象页签（屏幕、摄影机、重建、标记……）换 Stage 后就失效。 */
+export const STAGE_PAGES: readonly PageId[] = ["screens", "output", "camera", "rebuild", "markers", "spatial", "verify"];
+
 export type TabStatus = "running" | "success" | "failed" | "queued" | "attention" | "offline";
 
 /** 一个已打开的对象页签。id 由页面自定（如 machine:12），页面据此渲染详情。 */
@@ -39,7 +42,8 @@ export interface ObjectTab {
   statusLabel?: string;
 }
 
-export const INSPECTOR_DEFAULT = 340;
+/** 设计稿 Inspector 宽 336（token --inspector-width）。 */
+export const INSPECTOR_DEFAULT = 336;
 export const INSPECTOR_MIN = 300;
 export const INSPECTOR_MAX = 520;
 
@@ -55,6 +59,8 @@ interface NavState {
   updateObject: (page: PageId, id: string, patch: Partial<ObjectTab>) => void;
   closeObject: (page: PageId, id: string) => void;
   showList: (page: PageId) => void;
+  /** 换 Stage 时调用：清掉 Stage 页上打开的对象页签，回到各自列表。 */
+  dropStageTabs: () => void;
   setInspector: (key: string, open: boolean) => void;
   setInspectorWidth: (w: number) => void;
 }
@@ -93,6 +99,16 @@ export const useNav = create<NavState>()(
           return { tabs: { ...s.tabs, [page]: list }, active: { ...s.active, [page]: active } };
         }),
       showList: (page) => set((s) => ({ page, active: { ...s.active, [page]: null } })),
+      dropStageTabs: () =>
+        set((s) => {
+          const tabs = { ...s.tabs };
+          const active = { ...s.active };
+          for (const p of STAGE_PAGES) {
+            delete tabs[p];
+            delete active[p];
+          }
+          return { tabs, active };
+        }),
       setInspector: (key, open) => set((s) => ({ inspector: { ...s.inspector, [key]: open } })),
       setInspectorWidth: (w) => set({ inspectorWidth: Math.round(Math.max(INSPECTOR_MIN, Math.min(INSPECTOR_MAX, w))) }),
     }),
@@ -104,7 +120,8 @@ export const useNav = create<NavState>()(
           ...current,
           ...p,
           page: isPageId(p.page) ? p.page : current.page,
-          inspectorWidth: typeof p.inspectorWidth === "number" ? p.inspectorWidth : current.inspectorWidth,
+          /* 340 是旧默认值：没拖过宽度的人跟着新默认 336 走。 */
+          inspectorWidth: typeof p.inspectorWidth === "number" && p.inspectorWidth !== 340 ? p.inspectorWidth : current.inspectorWidth,
         };
       },
     },

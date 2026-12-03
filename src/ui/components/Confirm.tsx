@@ -36,7 +36,7 @@ export function ConfirmDialog({ title, body, props, command, onDryRun, safeLabel
     <Dialog
       title={title}
       role="alertdialog"
-      width={460}
+      width={750}
       onClose={onClose}
       initialFocus="[data-safe]"
       actions={

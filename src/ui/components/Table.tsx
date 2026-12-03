@@ -1,6 +1,7 @@
 /* Data Row 表格：ry-table / ry-row / ry-group。列宽由 --cols（grid-template-columns）给出，每张表自己定。 */
 import type { CSSProperties, KeyboardEvent, ReactNode } from "react";
 import { cx } from "../cx";
+import { Icon, type IconName } from "../icons/Icon";
 import { Status, type StatusKind } from "./Status";
 
 type ColsStyle = CSSProperties & { "--cols"?: string };
@@ -121,4 +122,37 @@ export function RowEnd({ children }: { children: ReactNode }) {
 export function Skel({ width, circle, end }: { width?: number | string; circle?: boolean; end?: boolean }) {
   const style: CSSProperties = circle ? { width: 14, height: 14, borderRadius: "50%" } : { width, marginLeft: end ? "auto" : undefined };
   return <i className="ry-skel" style={style} />;
+}
+
+/** 对象头像（28px 圆）：对象图标 + 右下状态角标（画布 ry-avatar；Status 以 srOnly 图标形式放在里面）。 */
+export function Avatar({ icon, status }: { icon: IconName; status?: { kind: StatusKind; label: string } }) {
+  return (
+    <span className="ry-avatar" role="gridcell">
+      <Icon name={icon} size="sm" />
+      {status && <Status kind={status.kind} label={status.label} srOnly size="sm" />}
+    </span>
+  );
+}
+
+export interface InboxRowProps {
+  icon: IconName;
+  status?: { kind: StatusKind; label: string };
+  title: ReactNode;
+  sub?: ReactNode;
+  time?: ReactNode;
+  unread?: boolean;
+  selected?: boolean;
+  onSelect?: () => void;
+  onOpen?: () => void;
+}
+
+/** 待处理收件箱行（画布 InboxRow）：头像 + 两行标题 / 说明 + 右侧时间。放在 <TableBody inbox> 里。 */
+export function InboxRow({ icon, status, title, sub, time, unread, selected, onSelect, onOpen }: InboxRowProps) {
+  return (
+    <Row inbox unread={unread} selected={selected} onSelect={onSelect} onOpen={onOpen}>
+      <Avatar icon={icon} status={status} />
+      <RowTwo title={title} sub={sub} unread={unread} />
+      <RowEnd>{time}</RowEnd>
+    </Row>
+  );
 }

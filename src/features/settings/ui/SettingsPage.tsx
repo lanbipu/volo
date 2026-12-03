@@ -1,6 +1,6 @@
 /* 设置与凭据（设计：Settings.dc.html 通用 / SettingsCreds.dc.html 凭据）。
    能接的直接接（主题 / 密度 / 自动巡检 / 数据目录 / 本机凭据库）；后端还没有的项（默认路径、任务记录、凭据验证、通知）显示但不可用，并写明还没接入。 */
-import { useState, type ReactNode } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 import { revealPath } from "@/api/commands";
 import { useShellStore } from "@/app/shellStore";
 import { fmtFull, fmtTime } from "@/features/cache";
@@ -21,6 +21,7 @@ import {
   Inspector,
   InspectorBody,
   InspectorHead,
+  InspectorLabel,
   InspectorToggle,
   Meta,
   Note,
@@ -58,14 +59,7 @@ export function SettingsPage() {
   const onCreds = tab === "creds";
 
   return (
-    <Workspace
-      inspector={onCreds && selected ? <CredInspector row={selected} width={inspW} onClose={() => setInsp(false)} /> : null}
-      inspectorOpen={onCreds && inspOpen}
-      inspectorWidth={inspW}
-      onInspectorWidth={setInspW}
-      minWidth={INSPECTOR_MIN}
-      maxWidth={INSPECTOR_MAX}
-    >
+    <div className="ry-card__stack">
       <Toolbar loc label="位置与对象操作">
         <Crumbs icon="sliders" current="设置与凭据" />
         <Spacer />
@@ -79,40 +73,51 @@ export function SettingsPage() {
           </>
         )}
       </Toolbar>
-      <Toolbar label="视图：筛选、搜索与显示">
-        <ToolTabs
-          label="设置内容"
-          value={tab}
-          onChange={setTab}
-          tabs={[
-            { key: "general", label: "通用" },
-            { key: "creds", label: "凭据" },
-            { key: "cli", label: "命令行" },
-            { key: "about", label: "关于" },
-          ]}
-        />
-        <Spacer />
-        {onCreds ? (
-          <>
-            <Meta>Volo 不显示密码，只显示有没有、在哪、上次验证的结果</Meta>
-            <IconButton icon="refresh" label={creds.fetchedAt ? `刷新 · 上次 ${new Date(creds.fetchedAt).toTimeString().slice(0, 8)}` : "刷新"} onClick={() => void creds.refetch()} />
-          </>
-        ) : (
-          <Meta>改动立即保存</Meta>
-        )}
-      </Toolbar>
-      {tab === "general" && <GeneralView />}
-      {tab === "creds" && <CredTable rows={creds.rows} loading={creds.loading} selected={selected?.key ?? null} onSelect={setSel} />}
-      {tab === "cli" && (
-        <div className={css.scroll}>
-          <Empty icon="terminal" title="命令行设置还没接入">
-            voloctl 的安装和默认参数以后放在这里。
-          </Empty>
-        </div>
-      )}
-      {tab === "about" && <AboutView />}
+      <div className="ry-card__body">
+        <Workspace
+          inspector={onCreds && selected ? <CredInspector row={selected} width={inspW} onClose={() => setInsp(false)} /> : null}
+          inspectorOpen={onCreds && inspOpen}
+          inspectorWidth={inspW}
+          onInspectorWidth={setInspW}
+          minWidth={INSPECTOR_MIN}
+          maxWidth={INSPECTOR_MAX}
+        >
+          <Toolbar label="视图：筛选、搜索与显示">
+            <ToolTabs
+              label="设置内容"
+              value={tab}
+              onChange={setTab}
+              tabs={[
+                { key: "general", label: "通用" },
+                { key: "creds", label: "凭据" },
+                { key: "cli", label: "命令行" },
+                { key: "about", label: "关于" },
+              ]}
+            />
+            <Spacer />
+            {onCreds ? (
+              <>
+                <Meta>Volo 不显示密码，只显示有没有、在哪、上次验证的结果</Meta>
+                <IconButton icon="refresh" label={creds.fetchedAt ? `刷新 · 上次 ${new Date(creds.fetchedAt).toTimeString().slice(0, 8)}` : "刷新"} onClick={() => void creds.refetch()} />
+              </>
+            ) : (
+              <Meta>改动立即保存</Meta>
+            )}
+          </Toolbar>
+          {tab === "general" && <GeneralView />}
+          {tab === "creds" && <CredTable rows={creds.rows} loading={creds.loading} selected={selected?.key ?? null} onSelect={setSel} />}
+          {tab === "cli" && (
+            <div className={css.scroll}>
+              <Empty icon="terminal" title="命令行设置还没接入">
+                voloctl 的安装和默认参数以后放在这里。
+              </Empty>
+            </div>
+          )}
+          {tab === "about" && <AboutView />}
+        </Workspace>
+      </div>
       {adding && <AddCredDialog onClose={() => setAdding(false)} />}
-    </Workspace>
+    </div>
   );
 }
 
@@ -278,7 +283,7 @@ function CredTable({ rows, loading, selected, onSelect }: { rows: CredRow[]; loa
           const list = rows.filter((r) => r.group === g);
           if (!list.length) return null;
           return (
-            <div key={g} role="rowgroup">
+            <Fragment key={g}>
               <GroupRow label={GROUP_LABEL[g]} count={list.length} />
               {list.map((r) => (
                 <Row key={r.key} cols={COLS} selected={r.key === selected} onSelect={() => onSelect(r.key)}>
@@ -292,7 +297,7 @@ function CredTable({ rows, loading, selected, onSelect }: { rows: CredRow[]; loa
                   <RowEnd>{fmtTime(r.verifiedAt)}</RowEnd>
                 </Row>
               ))}
-            </div>
+            </Fragment>
           );
         })}
       </TableBody>
@@ -417,6 +422,7 @@ function CredInspector({ row, width, onClose }: { row: CredRow; width: number; o
             <div className={css.spacer20} />
           </>
         )}
+        <InspectorLabel>属性</InspectorLabel>
         <Props items={items} />
       </InspectorBody>
       {replace && alias && <AddCredDialog alias={alias} username={row.cred?.username ?? ""} onClose={() => setReplace(false)} />}

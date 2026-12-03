@@ -56,13 +56,25 @@ export interface TextInputProps extends Omit<InputHTMLAttributes<HTMLInputElemen
   mono?: boolean;
   invalid?: boolean;
   boxStyle?: CSSProperties;
+  /** 数字步进（画布 volo-stepper：上下两个 12px 小按钮）。给了就渲染，点击回调 +1 / -1。 */
+  onStep?: (delta: 1 | -1) => void;
 }
 
-export function TextInput({ value, onChange, unit, num, mono, invalid, disabled, boxStyle, ...rest }: TextInputProps) {
+export function TextInput({ value, onChange, unit, num, mono, invalid, disabled, boxStyle, onStep, ...rest }: TextInputProps) {
   return (
     <div className={cx("volo-input", num && "volo-input--num", mono && "volo-input--mono", invalid && "volo-input--invalid", disabled && "volo-input--disabled")} style={boxStyle}>
       <input type="text" value={value} disabled={disabled} aria-invalid={invalid || undefined} onChange={(e) => onChange(e.target.value)} {...rest} />
       {unit != null && <span className="volo-input__unit">{unit}</span>}
+      {onStep && (
+        <span className="volo-stepper">
+          <button type="button" aria-label="加一" tabIndex={-1} disabled={disabled} onClick={() => onStep(1)}>
+            <Icon name="chevron-up" />
+          </button>
+          <button type="button" aria-label="减一" tabIndex={-1} disabled={disabled} onClick={() => onStep(-1)}>
+            <Icon name="chevron-down" />
+          </button>
+        </span>
+      )}
     </div>
   );
 }
@@ -152,7 +164,7 @@ export function Switch({ checked, onChange, disabled, label }: { checked: boolea
 export function SwitchRow({ title, desc, checked, onChange, disabled }: { title: ReactNode; desc?: ReactNode; checked: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
   return (
     <label className="volo-switchrow">
-      <span>
+      <span style={disabled ? { color: "var(--text-disabled)" } : undefined}>
         {title}
         {desc && <small>{desc}</small>}
       </span>
@@ -197,13 +209,15 @@ export interface MeterProps {
   inline?: boolean;
   /** progress = 进行中的测量；meter = 静态用量。 */
   role?: "meter" | "progressbar";
+  /** 分段条（画布 volo-meter--steps）：把 max 个离散步画成等宽小段，value 之前的是 done，第 value 段是 current。max 建议不超过 24。 */
+  steps?: boolean;
 }
 
-export function Meter({ label, value, max, text, extra, tone = "default", inline, role = "meter" }: MeterProps) {
+export function Meter({ label, value, max, text, extra, tone = "default", inline, role = "meter", steps }: MeterProps) {
   const pct = max > 0 ? Math.max(0, Math.min(100, (value / max) * 100)) : 0;
   return (
     <div
-      className={cx("volo-meter", tone !== "default" && `volo-meter--${tone}`, inline && "volo-meter--inline")}
+      className={cx("volo-meter", tone !== "default" && `volo-meter--${tone}`, inline && "volo-meter--inline", steps && "volo-meter--steps")}
       role={role}
       aria-valuemin={0}
       aria-valuemax={max}
@@ -225,7 +239,11 @@ export function Meter({ label, value, max, text, extra, tone = "default", inline
             {text != null && <span className="volo-meter__value">{text}</span>}
           </div>
           <div className="volo-meter__track">
-            <span className="volo-meter__bar" style={{ width: `${pct}%` }} />
+            {steps ? (
+              Array.from({ length: max }, (_, i) => <span key={i} className={cx("volo-meter__seg", i < value && "is-done", i === value && "is-current")} />)
+            ) : (
+              <span className="volo-meter__bar" style={{ width: `${pct}%` }} />
+            )}
           </div>
         </>
       )}

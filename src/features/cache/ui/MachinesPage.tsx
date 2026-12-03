@@ -11,7 +11,6 @@ import {
   Button,
   ConfirmDialog,
   ChipFilter,
-  Crumbs,
   DisplayChips,
   DisplayMenu,
   Empty,
@@ -21,16 +20,17 @@ import {
   Inspector,
   InspectorBody,
   InspectorHead,
+  InspectorLabel,
   InspectorToggle,
   Menu,
   MenuItem,
+  LocationBar,
   Meta,
   Note,
   Progress,
   Props,
   Row,
   RowEnd,
-  RowTitle,
   Search,
   Sep,
   Seg,
@@ -50,7 +50,7 @@ import { useViewPrefs } from "../model/viewPrefs";
 import { AddMachineDialog } from "./AddMachineDialog";
 import { MachineDetail } from "./MachineDetail";
 import { PromptDialog } from "./PromptDialog";
-import css from "./cache.module.css";
+import css from "./machines.module.css";
 
 export const STATE_KIND: Record<MachineState, StatusKind> = { failed: "failed", success: "success", offline: "offline", queued: "queued" };
 const STATE_ORDER: MachineState[] = ["failed", "queued", "success", "offline"];
@@ -104,8 +104,8 @@ function MachinesList() {
 
   const roleCount = (r: RoleKey) => views.filter((v) => v.role === r || (r === "shared" && v.tags.includes("缓存服务器"))).length;
   const roleOptions = [
-    { key: "all" as RoleFilter, label: "全部", count: views.length },
-    ...(["render", "shared", "spare", "workstation"] as RoleKey[]).filter((r) => roleCount(r) > 0).map((r) => ({ key: r as RoleFilter, label: ROLE_LABEL[r], count: roleCount(r) })),
+    { key: "all" as RoleFilter, label: "全部", count: loading ? undefined : views.length },
+    ...(["render", "shared", "spare", "workstation"] as RoleKey[]).filter((r) => roleCount(r) > 0).map((r) => ({ key: r as RoleFilter, label: ROLE_LABEL[r], count: loading ? undefined : roleCount(r) })),
   ];
 
   const shown = useMemo(() => {
@@ -148,25 +148,26 @@ function MachinesList() {
   );
 
   return (
-    <Workspace inspector={inspector} inspectorOpen={inspOpen} inspectorWidth={inspW} onInspectorWidth={setInspW} minWidth={INSPECTOR_MIN} maxWidth={INSPECTOR_MAX}>
-      <Toolbar loc label="位置与对象操作">
-        <Crumbs icon="machine" current="机器" />
-        <Spacer />
+    <div className="ry-card__stack">
+      <LocationBar icon="machine" current="机器">
         {healthAt && (
           <Meta>
             上次巡检 {fmtTime(healthAt)} · {passed} / {checked || views.length} 通过
           </Meta>
         )}
-        <Button icon="refresh" busy={inspect.isPending} onClick={runAll} disabled={!views.length}>
-          立即巡检
-        </Button>
+        {!loading && (
+          <Button icon="refresh" busy={inspect.isPending} onClick={runAll} disabled={!views.length}>
+            立即巡检
+          </Button>
+        )}
         <Button variant="primary" icon="plus" onClick={() => setAdding(true)}>
           添加机器
         </Button>
         <Sep />
-        <InspectorToggle open={inspOpen} onChange={setInsp} />
-      </Toolbar>
-
+        <InspectorToggle open={inspOpen && !loading} onChange={(o) => !loading && setInsp(o)} />
+      </LocationBar>
+      <div className="ry-card__body">
+        <Workspace inspector={inspector} inspectorOpen={inspOpen && !loading} inspectorWidth={inspW} onInspectorWidth={setInspW} minWidth={INSPECTOR_MIN} maxWidth={INSPECTOR_MAX}>
       <Toolbar label="视图：筛选、搜索与显示">
         <ChipFilter label="按角色筛选" options={roleOptions} value={role} onChange={setRole} />
         <Spacer />
@@ -179,10 +180,10 @@ function MachinesList() {
             { label: "列", control: <DisplayChips label="列" options={COLS.map((c) => ({ value: c.key, label: c.label }))} value={prefs.cols as Record<ColKey, boolean>} onToggle={(k) => setPrefs({ cols: { ...prefs.cols, [k]: !prefs.cols[k] } })} /> },
           ]}
         />
-        <IconButton icon="refresh" label={healthAt ? `刷新 · 上次 ${fmtTime(healthAt)}` : "刷新"} onClick={refetch} aria-busy={fetching || undefined} />
+        <IconButton icon="refresh" label={fetching && loading ? "正在刷新" : healthAt ? `刷新 · 上次 ${fmtTime(healthAt)}` : "刷新"} onClick={refetch} aria-busy={fetching || undefined} />
       </Toolbar>
 
-      <Progress on={fetching && !loading} />
+      <Progress on={fetching || loading} />
       {error && !loading && (
         <Banner actions={<Button icon="refresh" onClick={refetch}>重试</Button>}>
           <b>刷新失败</b>：{errText(error)}
@@ -191,12 +192,17 @@ function MachinesList() {
       )}
 
       <Table label="机器">
-        <TableBody>
         <HeadRow cols={cols}>
           <span />
           <span>名称</span>
           {COLS.filter((c) => prefs.cols[c.key]).map((c) => (c.key === "last" ? <RowEnd key={c.key}>{c.label}</RowEnd> : <span key={c.key}>{c.label}</span>))}
         </HeadRow>
+        <TableBody>
+          {loading && (
+            <div className="ry-group" aria-hidden="true">
+              <Skel width={72} />
+            </div>
+          )}
           {loading &&
             [38, 67, 56, 45, 74, 63].map((w, i) => (
               <div key={i} className="ry-row" aria-hidden="true" style={{ ["--cols" as string]: cols }}>
@@ -211,9 +217,9 @@ function MachinesList() {
                     <Skel width={`${w}%`} />
                   </span>
                 )}
-                {prefs.cols.ip && <span><Skel width={76} /></span>}
-                {prefs.cols.driver && <span><Skel width={48} /></span>}
-                {prefs.cols.user && <span><Skel width={40} /></span>}
+                {prefs.cols.ip && <span><Skel width={76} end /></span>}
+                {prefs.cols.driver && <span><Skel width={48} end /></span>}
+                {prefs.cols.user && <span><Skel width={40} end /></span>}
                 {prefs.cols.last && <span><Skel width={44} end /></span>}
               </div>
             ))}
@@ -231,7 +237,10 @@ function MachinesList() {
                   <Status kind={STATE_KIND[v.state]} label={STATE_LABEL[v.state]} srOnly />
                   <span className="ry-mono">{v.host}</span>
                   {prefs.cols.title && (
-                    <RowTitle tags={v.tags.map((t) => <Tag key={t}>{t}</Tag>)}>{v.summary}</RowTitle>
+                    <span className={`ry-row__title ${css.rowTitle}`}>
+                      <span>{v.summary}</span>
+                      {v.tags.map((t) => <Tag key={t}>{t}</Tag>)}
+                    </span>
                   )}
                   {prefs.cols.ip && <span className="ry-mono">{v.ip}</span>}
                   {prefs.cols.driver && <span className="ry-num">{v.driver ?? "—"}</span>}
@@ -244,7 +253,9 @@ function MachinesList() {
         </TableBody>
       </Table>
       {adding && <AddMachineDialog existing={views.map((v) => v.ip)} onClose={() => setAdding(false)} />}
-    </Workspace>
+        </Workspace>
+      </div>
+    </div>
   );
 }
 
@@ -348,6 +359,9 @@ function MachineInspector({ v, onClose, onOpen, width }: { v: MachineView; onClo
                 actions={
                   <>
                     <Button onClick={onOpen}>查看修复步骤</Button>
+                    <Button variant="ghost" disabled>
+                      忽略这一项
+                    </Button>
                   </>
                 }
               >
@@ -355,7 +369,17 @@ function MachineInspector({ v, onClose, onOpen, width }: { v: MachineView; onClo
               </Note>
             )}
             {!firstFail && v.findings[0] && (
-              <Note kind="failed" actions={<Button onClick={onOpen}>查看修复步骤</Button>}>
+              <Note
+                kind="failed"
+                actions={
+                  <>
+                    <Button onClick={onOpen}>查看修复步骤</Button>
+                    <Button variant="ghost" disabled>
+                      忽略这一项
+                    </Button>
+                  </>
+                }
+              >
                 {v.findings[0].symptom}
               </Note>
             )}
@@ -373,6 +397,7 @@ function MachineInspector({ v, onClose, onOpen, width }: { v: MachineView; onClo
                 }))}
               />
             )}
+            <InspectorLabel>属性</InspectorLabel>
             <Props
               style={{ marginTop: 20 }}
               items={[

@@ -1,0 +1,18 @@
+/* PSO 预热页的结构补丁。 */
+.gap12 {
+  height: 12px;
+}
+
+/* Inspector 节点页：活动列表间距 gap 10；接在 Note 后上边距 16；属性列表上边距 20（帧内联 style）。 */
+.nodes > ol,
+.nodesAfterNote > ol {
+  gap: 10px;
+}
+
+.nodesAfterNote {
+  margin-top: 16px;
+}
+
+.props {
+  margin-top: 20px;
+}

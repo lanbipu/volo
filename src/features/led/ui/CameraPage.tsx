@@ -79,7 +79,7 @@ import { useLedStage, useSaveStage } from "../model/screens";
 import { CaptureInspector, ResultInspector } from "./CameraInspector";
 import { stageKeys } from "@/features/stage";
 import { useQueryClient } from "@tanstack/react-query";
-import css from "./led.module.css";
+import css from "./camera.module.css";
 
 /** AR 舞台复用列表，换上自己的详情页、状态和空态文案。 */
 export interface CameraVariant {
@@ -368,9 +368,14 @@ function CameraDetail({ camId }: { camId: string }) {
         <InspectorToggle open={inspOpen} onChange={setInsp} />
       </Toolbar>
 
-      <div className={`ry-detail ${css.camTop}`}>
-        <div className={`ry-detail__head ${css.camHead}`}>
-          <h1 className="ry-detail__title">{cameraLabel(cam)}</h1>
+      <div className={cx("ry-detail", css.camTop, tab === "capture" && live && css.camTopLive)}>
+        <div className="ry-detail__head">
+          <div className="ry-detail__titlerow">
+            <span className="ry-detail__tile" aria-hidden="true">
+              <Icon name="camera" />
+            </span>
+            <h1 className="ry-detail__title">{cameraLabel(cam)}</h1>
+          </div>
           <div className="ry-detail__meta">
             {statusPill}
             {cam.lens?.calibration_rms_px != null && !live && !verdict && <span className="ry-num">{`镜头标定 RMS ${cam.lens.calibration_rms_px.toFixed(2)} px`}</span>}
@@ -401,6 +406,9 @@ function CameraDetail({ camId }: { camId: string }) {
               <Chip pressed={ui.heat} onClick={() => ui.set({ heat: !ui.heat })}>
                 {ui.heat && <Icon name="check" size="sm" className={css.chipIcon} />}
                 覆盖热区
+              </Chip>
+              <Chip pressed={false} disabled>
+                检测标记
               </Chip>
               <Spacer />
               {phase === "capturing" && (

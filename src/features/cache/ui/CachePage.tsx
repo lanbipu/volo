@@ -10,11 +10,13 @@ import {
   Crumbs,
   Empty,
   GroupRow,
+  Icon,
   HeadRow,
   IconButton,
   Inspector,
   InspectorBody,
   InspectorHead,
+  InspectorLabel,
   InspectorToggle,
   Menu,
   MenuItem,
@@ -106,9 +108,14 @@ function CacheTabs({ children }: { children?: ReactNode }) {
 
 function DetailHead({ title, meta, children }: { title: string; meta: ReactNode; children?: ReactNode }) {
   return (
-    <div className={`ry-detail ${base.detailTop}`}>
-      <div className={`ry-detail__head ${base.detailHead}`}>
-        <h1 className="ry-detail__title">{title}</h1>
+    <div className={`ry-detail ${css.detailTop}`}>
+      <div className="ry-detail__head">
+        <div className="ry-detail__titlerow">
+          <span className="ry-detail__tile" aria-hidden="true">
+            <Icon name="cache" />
+          </span>
+          <h1 className="ry-detail__title">{title}</h1>
+        </div>
         <div className="ry-detail__meta">{meta}</div>
       </div>
       {children}
@@ -173,7 +180,10 @@ function ZenTab() {
   const setInspW = useNav((s) => s.setInspectorWidth);
   const [sel, setSel] = useState<number | null>(null);
   const [stopAsk, setStopAsk] = useState(false);
-  const [pointFor, setPointFor] = useState<{ ids: number[]; scope: PointScope } | null>(null);
+  const [pointFor, setPointFor] = useState<{
+    ids: number[];
+    scope: PointScope;
+  } | null>(null);
   const moreRef = useRef<HTMLButtonElement>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const { refetch: refetchReads } = useChannelReads();
@@ -200,7 +210,15 @@ function ZenTab() {
             <Button
               icon="play"
               busy={svc.isPending}
-              onClick={() => svc.mutate({ endpointId: server.endpointId, stop: false }, { onSuccess: () => toast(`${server.host} 上的 Zen 已启动`), onError: (e) => toast(`启动失败：${errText(e)}`) })}
+              onClick={() =>
+                svc.mutate(
+                  { endpointId: server.endpointId, stop: false },
+                  {
+                    onSuccess: () => toast(`${server.host} 上的 Zen 已启动`),
+                    onError: (e) => toast(`启动失败：${errText(e)}`),
+                  },
+                )
+              }
             >
               启动服务
             </Button>
@@ -209,13 +227,22 @@ function ZenTab() {
             icon="refresh"
             busy={probe.isPending}
             onClick={() => {
-              probe.mutate(server.machineId, { onError: (e) => toast(`检测失败：${errText(e)}`) });
+              probe.mutate(server.machineId, {
+                onError: (e) => toast(`检测失败：${errText(e)}`),
+              });
               refetchReads();
             }}
           >
             重新检测
           </Button>
-          <IconButton ref={moreRef} icon="more" label="更多操作：服务器设置、重新部署、迁移到另一台机器、清空缓存" aria-haspopup="menu" aria-expanded={moreOpen} onClick={() => setMoreOpen((o) => !o)} />
+          <IconButton
+            ref={moreRef}
+            icon="more"
+            label="更多操作：服务器设置、重新部署、迁移到另一台机器、清空缓存"
+            aria-haspopup="menu"
+            aria-expanded={moreOpen}
+            onClick={() => setMoreOpen((o) => !o)}
+          />
           {moreOpen && (
             <Menu anchor={moreRef} onClose={() => setMoreOpen(false)} label="更多操作" alignEnd>
               <MenuItem onSelect={() => (setMoreOpen(false), openObject("cache", ZEN_SETTINGS_TAB))}>服务器设置</MenuItem>
@@ -239,17 +266,21 @@ function ZenTab() {
 
   if (!server) {
     return (
-      <main className="ry-main">
+      <div className="ry-card__stack">
         {toolbar}
-        <DetailHead title="Zen 缓存服务器" meta={<span>{loading ? "正在读取…" : "还没有部署"}</span>}>
-          <CacheTabs />
-        </DetailHead>
-        {!loading && (
-          <Empty icon="cache" title={error ? "读不到 Zen 服务器" : "还没有 Zen 缓存服务器"}>
-            {error ? errText(error) : "在一台机器上部署 Zen 之后，这里会显示它的状态和指向它的客户端。"}
-          </Empty>
-        )}
-      </main>
+        <div className="ry-card__body">
+          <main className="ry-main">
+            <DetailHead title="Zen 缓存服务器" meta={<span>{loading ? "正在读取…" : "还没有部署"}</span>}>
+              <CacheTabs />
+            </DetailHead>
+            {!loading && (
+              <Empty icon="cache" title={error ? "读不到 Zen 服务器" : "还没有 Zen 缓存服务器"}>
+                {error ? errText(error) : "在一台机器上部署 Zen 之后，这里会显示它的状态和指向它的客户端。"}
+              </Empty>
+            )}
+          </main>
+        </div>
+      </div>
     );
   }
 
@@ -272,106 +303,132 @@ function ZenTab() {
   };
 
   return (
-    <Workspace
-      inspector={selected && <ZenInspector z={selected} server={server} width={inspW} onClose={() => setInsp(false)} onPoint={(scope) => setPointFor({ ids: [selected.r.id], scope })} />}
-      inspectorOpen={inspOpen && !!selected}
-      inspectorWidth={inspW}
-      onInspectorWidth={setInspW}
-      minWidth={INSPECTOR_MIN}
-      maxWidth={INSPECTOR_MAX}
-    >
+    <div className="ry-card__stack">
       {toolbar}
-      <DetailHead
-        title="Zen 缓存服务器"
-        meta={
-          <>
-            <Status kind={stKind} label={stLabel} pill />
-            <span>
-              部署在 <span className="ry-mono">{server.host}</span>
-            </span>
-            <span className="ry-mono">{server.url}</span>
-            {server.version && <span>Zen {server.version}</span>}
-          </>
-        }
-      >
-        <CacheTabs />
-        <div className={css.metrics}>
-          <div className={css.metric}>
-            <span className="ry-meta">命中率 · 近 24 小时</span>
-            <span className={`ry-num ${css.metricValue}`}>—</span>
-          </div>
-          <div className={css.metric}>
-            <span className="ry-meta">已用空间</span>
-            <span className={`ry-num ${css.metricValue}`}>
-              {gb(used)} {total != null && <span className={css.metricUnit}>/ {gb(total)} GB</span>}
-              {total == null && used != null && <span className={css.metricUnit}>GB</span>}
-            </span>
-            {used != null && total != null && total > 0 && (
-              <span className={`volo-meter__track ${css.meter}`} role="meter" aria-valuemin={0} aria-valuemax={total} aria-valuenow={used} aria-label="已用空间">
-                <span className="volo-meter__bar" style={{ width: `${Math.min(100, (used / total) * 100)}%` }} />
-              </span>
-            )}
-          </div>
-          <div className={css.metric}>
-            <span className="ry-meta">请求</span>
-            <span className={`ry-num ${css.metricValue}`}>—</span>
-          </div>
-          <div className={css.metric}>
-            <span className="ry-meta">指向它的机器</span>
-            <span className={`ry-num ${css.metricValue}`}>
-              {pointedN} <span className={css.metricUnit}>/ {clients.length} 台客户端</span>
-            </span>
-          </div>
-        </div>
-      </DetailHead>
+      <div className="ry-card__body">
+        <Workspace
+          inspector={selected && <ZenInspector z={selected} server={server} width={inspW} onClose={() => setInsp(false)} onPoint={(scope) => setPointFor({ ids: [selected.r.id], scope })} />}
+          inspectorOpen={inspOpen && !!selected}
+          inspectorWidth={inspW}
+          onInspectorWidth={setInspW}
+          minWidth={INSPECTOR_MIN}
+          maxWidth={INSPECTOR_MAX}
+        >
+          <DetailHead
+            title="Zen 缓存服务器"
+            meta={
+              <>
+                <Status kind={stKind} label={stLabel} pill />
+                <span>
+                  部署在 <span className="ry-mono">{server.host}</span>
+                </span>
+                <span className="ry-mono">{server.url}</span>
+                {server.version && <span>Zen {server.version}</span>}
+              </>
+            }
+          >
+            <CacheTabs />
+            <div className={css.metrics}>
+              <div className={css.metric}>
+                <span className="ry-meta">命中率 · 近 24 小时</span>
+                <span className={`ry-num ${css.metricValue}`}>—</span>
+              </div>
+              <div className={css.metric}>
+                <span className="ry-meta">已用空间</span>
+                <span className={`ry-num ${css.metricValue}`}>
+                  {gb(used)} {total != null && <span className={css.metricUnit}>/ {gb(total)} GB</span>}
+                  {total == null && used != null && <span className={css.metricUnit}>GB</span>}
+                </span>
+                {used != null && total != null && total > 0 && (
+                  <span className={`volo-meter__track ${css.meter}`} role="meter" aria-valuemin={0} aria-valuemax={total} aria-valuenow={used} aria-label="已用空间">
+                    <span
+                      className="volo-meter__bar"
+                      style={{
+                        width: `${Math.min(100, (used / total) * 100)}%`,
+                      }}
+                    />
+                  </span>
+                )}
+              </div>
+              <div className={css.metric}>
+                <span className="ry-meta">请求</span>
+                <span className={`ry-num ${css.metricValue}`}>—</span>
+              </div>
+              <div className={css.metric}>
+                <span className="ry-meta">指向它的机器</span>
+                <span className={`ry-num ${css.metricValue}`}>
+                  {pointedN} <span className={css.metricUnit}>/ {clients.length} 台客户端</span>
+                </span>
+              </div>
+            </div>
+          </DetailHead>
 
-      <Table label="客户端指向">
-        <HeadRow cols={ZEN_COLS}>
-          <span />
-          <span>机器</span>
-          <span>实际读写的缓存</span>
-          <span>生效通道</span>
-          <RowEnd>命中率</RowEnd>
-          <RowEnd>上次确认</RowEnd>
-        </HeadRow>
-        <TableBody>
-          {clients.length > 0 && <GroupRow label="客户端指向" count={clients.length} />}
-          {clients.map(renderRow)}
-          {own.length > 0 && <GroupRow label="服务器本机" count={own.length} />}
-          {own.map(renderRow)}
-        </TableBody>
-      </Table>
-      {!reads.length && updatedAt == null && <div className={base.pane}>正在逐台读取缓存配置…</div>}
+          <Table label="客户端指向">
+            <HeadRow cols={ZEN_COLS}>
+              <span />
+              <span>机器</span>
+              <span>实际读写的缓存</span>
+              <span>生效通道</span>
+              <RowEnd>命中率</RowEnd>
+              <RowEnd>上次确认</RowEnd>
+            </HeadRow>
+            <TableBody>
+              {clients.length > 0 && <GroupRow label="客户端指向" count={clients.length} />}
+              {clients.map(renderRow)}
+              {own.length > 0 && <GroupRow label="服务器本机" count={own.length} />}
+              {own.map(renderRow)}
+            </TableBody>
+          </Table>
+          {!reads.length && updatedAt == null && <div className={base.pane}>正在逐台读取缓存配置…</div>}
 
-      {stopAsk && (
-        <ConfirmDialog
-          title={`停止 ${server.host} 上的 Zen 服务？`}
-          body="停止后，所有指向它的机器读不到共享缓存，会退回本机缓存或从头编译，直到再次启动。"
-          props={[
-            { label: "影响", value: <span className="ry-mono">{clients.filter((r) => r.state === "pointed").map((r) => r.r.host).join(" · ") || "—"}</span> },
-            { label: "可恢复", value: "是，再启动服务即可" },
-          ]}
-          command={`voloctl zen service stop --endpoint-id ${server.endpointId} --yes`}
-          onDryRun={() =>
-            svc.mutate({ endpointId: server.endpointId, stop: true, dryRun: true }, { onSuccess: () => toast("试运行通过：没有做任何改动"), onError: (e) => toast(`试运行失败：${errText(e)}`) })
-          }
-          safeLabel="保持运行"
-          dangerLabel="停止服务"
-          dangerIcon="stop"
-          busy={svc.isPending}
-          onClose={() => setStopAsk(false)}
-          onConfirm={() =>
-            svc.mutate(
-              { endpointId: server.endpointId, stop: true },
-              { onSuccess: () => (setStopAsk(false), toast(`${server.host} 上的 Zen 已停止`)), onError: (e) => toast(`停止失败：${errText(e)}`) },
-            )
-          }
-        />
-      )}
-      {pointFor && (
-        <ZenPointDialog server={server} machines={reads.filter((r) => pointFor.ids.includes(r.id))} projects={views} initialScope={pointFor.scope} onClose={() => setPointFor(null)} />
-      )}
-    </Workspace>
+          {stopAsk && (
+            <ConfirmDialog
+              title={`停止 ${server.host} 上的 Zen 服务？`}
+              body="停止后，所有指向它的机器读不到共享缓存，会退回本机缓存或从头编译，直到再次启动。"
+              props={[
+                {
+                  label: "影响",
+                  value: (
+                    <span className="ry-mono">
+                      {clients
+                        .filter((r) => r.state === "pointed")
+                        .map((r) => r.r.host)
+                        .join(" · ") || "—"}
+                    </span>
+                  ),
+                },
+                { label: "可恢复", value: "是，再启动服务即可" },
+              ]}
+              command={`voloctl zen service stop --endpoint-id ${server.endpointId} --yes`}
+              onDryRun={() =>
+                svc.mutate(
+                  { endpointId: server.endpointId, stop: true, dryRun: true },
+                  {
+                    onSuccess: () => toast("试运行通过：没有做任何改动"),
+                    onError: (e) => toast(`试运行失败：${errText(e)}`),
+                  },
+                )
+              }
+              safeLabel="保持运行"
+              dangerLabel="停止服务"
+              dangerIcon="stop"
+              busy={svc.isPending}
+              onClose={() => setStopAsk(false)}
+              onConfirm={() =>
+                svc.mutate(
+                  { endpointId: server.endpointId, stop: true },
+                  {
+                    onSuccess: () => (setStopAsk(false), toast(`${server.host} 上的 Zen 已停止`)),
+                    onError: (e) => toast(`停止失败：${errText(e)}`),
+                  },
+                )
+              }
+            />
+          )}
+          {pointFor && <ZenPointDialog server={server} machines={reads.filter((r) => pointFor.ids.includes(r.id))} projects={views} initialScope={pointFor.scope} onClose={() => setPointFor(null)} />}
+        </Workspace>
+      </div>
+    </div>
   );
 }
 
@@ -460,17 +517,27 @@ function ZenInspector({ z, server, width, onClose, onPoint }: { z: ZenRow; serve
                 }
               >
                 <p>
-                  {CHANNEL_LABEL[shareBelow.key]}里还是旧版共享目录。{z.eff ? CHANNEL_LABEL[z.eff.key] : ""}一旦被移除，这台机器会退回共享目录。
+                  {CHANNEL_LABEL[shareBelow.key]}里还是旧版共享目录。
+                  {z.eff ? CHANNEL_LABEL[z.eff.key] : ""}
+                  一旦被移除，这台机器会退回共享目录。
                 </p>
               </Note>
             )}
+            <InspectorLabel>属性</InspectorLabel>
             <Props
               className={css.propsGap}
               items={[
                 { label: "命中率", value: "—" },
                 { label: "凭据", value: "不需要 · Zen 走 HTTP" },
-                { label: "确认于", value: msFull(z.r.at) ? <span className="ry-num">{msFull(z.r.at)}</span> : null },
-                { label: "命令", value: <CmdValue command={cmd} />, action: copyAction(cmd) },
+                {
+                  label: "确认于",
+                  value: msFull(z.r.at) ? <span className="ry-num">{msFull(z.r.at)}</span> : null,
+                },
+                {
+                  label: "命令",
+                  value: <CmdValue command={cmd} />,
+                  action: copyAction(cmd),
+                },
               ]}
             />
           </>
@@ -480,7 +547,10 @@ function ZenInspector({ z, server, width, onClose, onPoint }: { z: ZenRow; serve
             items={[
               { label: "读写缓存", value: "不需要 · Zen 走 HTTP" },
               { label: "读写配置", value: "SSH 密钥，不需要单独的凭据" },
-              { label: "指向", value: <span className="ry-mono">{server.url}</span> },
+              {
+                label: "指向",
+                value: <span className="ry-mono">{server.url}</span>,
+              },
             ]}
           />
         )}
@@ -515,18 +585,17 @@ function PakTab() {
   const generate = (p: PakView) => {
     const src = p.source && !p.source.offline ? p.source : p.v.copies.find((c) => !c.offline);
     if (!src) return toast(`${p.v.name} 没有在线的机器可以生成`);
-    gen.mutate({ v: p.v, sourceMachineId: src.loc.machine_id }, { onSuccess: (r) => toast(`已开始在 ${src.host} 上生成 ${p.v.name} 的 PAK · 任务 ${r.job_id}`), onError: (e) => toast(`生成失败：${errText(e)}`) });
+    gen.mutate(
+      { v: p.v, sourceMachineId: src.loc.machine_id },
+      {
+        onSuccess: (r) => toast(`已开始在 ${src.host} 上生成 ${p.v.name} 的 PAK · 任务 ${r.job_id}`),
+        onError: (e) => toast(`生成失败：${errText(e)}`),
+      },
+    );
   };
 
   return (
-    <Workspace
-      inspector={selected && <PakInspector p={selected} width={inspW} onClose={() => setInsp(false)} onGenerate={() => generate(selected)} />}
-      inspectorOpen={inspOpen && !!selected}
-      inspectorWidth={inspW}
-      onInspectorWidth={setInspW}
-      minWidth={INSPECTOR_MIN}
-      maxWidth={INSPECTOR_MAX}
-    >
+    <div className="ry-card__stack">
       <Toolbar loc label="位置与对象操作">
         <Crumbs icon="cache" current="缓存" />
         <Spacer />
@@ -536,47 +605,58 @@ function PakTab() {
         <Sep />
         <InspectorToggle open={inspOpen} onChange={setInsp} />
       </Toolbar>
-      <DetailHead title="PAK 预置包" meta={<span>把一个工程编译好的缓存打成一个文件，放在工程目录里跟着走。Zen 连不上或新机器第一次打开时，不用从头编译。</span>}>
-        <CacheTabs>
-          <IconButton icon="refresh" disabled={fetching} label={`重新检查各机器上的 PAK · 上次 ${hhmmss(updatedAt)}`} onClick={refetch} />
-        </CacheTabs>
-      </DetailHead>
-      {ordered.length ? (
-        <Table label="各工程的 PAK 预置包">
-          <TableBody>
-            <HeadRow cols={PAK_COLS}>
-              <span />
-              <span>工程</span>
-              <span>状况</span>
-              <RowEnd>大小</RowEnd>
-              <span>源机器</span>
-              <RowEnd>生成于</RowEnd>
-            </HeadRow>
-            {PAK_ORDER.map((g) => {
-              const list = paks.filter((p) => p.group === g);
-              if (!list.length) return null;
-              return [
-                <GroupRow key={`g-${g}`} label={PAK_GROUP_LABEL[g]} count={list.length} />,
-                ...list.map((p) => (
-                  <Row key={p.v.id} cols={PAK_COLS} selected={selected === p} onSelect={() => focusPak(p.v.id)} onOpen={() => setInsp(true)}>
-                    <Status kind={g === "all" ? "success" : "queued"} label={g === "all" ? "就绪" : "未开始"} srOnly size="sm" />
-                    <span className={`ry-row__id ${base.idPrimary}`}>{p.v.name}</span>
-                    <RowTitle>{p.text}</RowTitle>
-                    <RowEnd>{p.source?.pak ? humanBytes(p.source.pak.size_bytes) : "—"}</RowEnd>
-                    <span className={base.sec}>{p.source?.host ?? "—"}</span>
-                    <RowEnd>{fmtTime(p.source?.pak?.modified_at ?? null)}</RowEnd>
-                  </Row>
-                )),
-              ];
-            })}
-          </TableBody>
-        </Table>
-      ) : (
-        <Empty icon="project" title="还没有工程">
-          先在“工程”里扫描到工程，才能为它生成 PAK。
-        </Empty>
-      )}
-    </Workspace>
+      <div className="ry-card__body">
+        <Workspace
+          inspector={selected && <PakInspector p={selected} width={inspW} onClose={() => setInsp(false)} onGenerate={() => generate(selected)} />}
+          inspectorOpen={inspOpen && !!selected}
+          inspectorWidth={inspW}
+          onInspectorWidth={setInspW}
+          minWidth={INSPECTOR_MIN}
+          maxWidth={INSPECTOR_MAX}
+        >
+          <DetailHead title="PAK 预置包" meta={<span>把一个工程编译好的缓存打成一个文件，放在工程目录里跟着走。Zen 连不上或新机器第一次打开时，不用从头编译。</span>}>
+            <CacheTabs>
+              <IconButton icon="refresh" disabled={fetching} label={`重新检查各机器上的 PAK · 上次 ${hhmmss(updatedAt)}`} onClick={refetch} />
+            </CacheTabs>
+          </DetailHead>
+          {ordered.length ? (
+            <Table label="各工程的 PAK 预置包">
+              <TableBody>
+                <HeadRow cols={PAK_COLS}>
+                  <span />
+                  <span>工程</span>
+                  <span>状况</span>
+                  <RowEnd>大小</RowEnd>
+                  <span>源机器</span>
+                  <RowEnd>生成于</RowEnd>
+                </HeadRow>
+                {PAK_ORDER.map((g) => {
+                  const list = paks.filter((p) => p.group === g);
+                  if (!list.length) return null;
+                  return [
+                    <GroupRow key={`g-${g}`} label={PAK_GROUP_LABEL[g]} count={list.length} />,
+                    ...list.map((p) => (
+                      <Row key={p.v.id} cols={PAK_COLS} selected={selected === p} onSelect={() => focusPak(p.v.id)} onOpen={() => setInsp(true)}>
+                        <Status kind={g === "all" ? "success" : "queued"} label={g === "all" ? "就绪" : "未开始"} srOnly size="sm" />
+                        <span className={`ry-row__id ${base.idPrimary}`}>{p.v.name}</span>
+                        <RowTitle>{p.text}</RowTitle>
+                        <RowEnd>{p.source?.pak ? humanBytes(p.source.pak.size_bytes) : "—"}</RowEnd>
+                        <span className={base.sec}>{p.source?.host ?? "—"}</span>
+                        <RowEnd>{fmtTime(p.source?.pak?.modified_at ?? null)}</RowEnd>
+                      </Row>
+                    )),
+                  ];
+                })}
+              </TableBody>
+            </Table>
+          ) : (
+            <Empty icon="project" title="还没有工程">
+              先在“工程”里扫描到工程，才能为它生成 PAK。
+            </Empty>
+          )}
+        </Workspace>
+      </div>
+    </div>
   );
 }
 
@@ -599,7 +679,10 @@ function PakInspector({ p, width, onClose, onGenerate }: { p: PakView; width: nu
     src &&
     dist.mutate(
       { projectId: v.id, sourceMachineId: src.loc.machine_id, targets },
-      { onSuccess: (r) => toast(`已开始分发 ${v.name} 的 PAK 到 ${r.plan.length} 台 · 任务 ${r.job_id}`), onError: (e) => toast(`分发失败：${errText(e)}`) },
+      {
+        onSuccess: (r) => toast(`已开始分发 ${v.name} 的 PAK 到 ${r.plan.length} 台 · 任务 ${r.job_id}`),
+        onError: (e) => toast(`分发失败：${errText(e)}`),
+      },
     );
   const sorted = [...v.copies].sort((a, b) => (a === src ? -1 : b === src ? 1 : Number(a.offline) - Number(b.offline) || a.host.localeCompare(b.host, "zh-CN", { numeric: true })));
 
@@ -658,7 +741,13 @@ function PakInspector({ p, width, onClose, onGenerate }: { p: PakView; width: nu
             <ul className={base.copyList}>
               {sorted.map((c) => (
                 <li key={c.loc.machine_id} className={base.copyItem}>
-                  {c.offline ? <Status kind="offline" label="离线" srOnly size="sm" /> : c.pak ? <Status kind="success" label="就绪" srOnly size="sm" /> : <Status kind="queued" label="未开始" srOnly size="sm" />}
+                  {c.offline ? (
+                    <Status kind="offline" label="离线" srOnly size="sm" />
+                  ) : c.pak ? (
+                    <Status kind="success" label="就绪" srOnly size="sm" />
+                  ) : (
+                    <Status kind="queued" label="未开始" srOnly size="sm" />
+                  )}
                   <span className={base.idPrimary}>{c.host}</span>
                   <span className={base.copyMain}>
                     {c.offline ? (
@@ -681,12 +770,26 @@ function PakInspector({ p, width, onClose, onGenerate }: { p: PakView; width: nu
                 </li>
               ))}
             </ul>
+            <InspectorLabel>属性</InspectorLabel>
             <Props
               items={[
-                { label: "生成于", value: src?.pak?.modified_at ? <span className="ry-num">{fmtFull(src.pak.modified_at)}</span> : null },
-                { label: "分发方式", value: `从 ${src?.host ?? "源机器"} 经 SSH 复制到各机器的工程目录。目标机上已有同样大小的文件就跳过。` },
-                { label: "删除", value: "只删这台机器上的文件，别的机器上的副本不动。" },
-                { label: "命令", value: <CmdValue command={cmd} />, action: src ? copyAction(cmd) : undefined },
+                {
+                  label: "生成于",
+                  value: src?.pak?.modified_at ? <span className="ry-num">{fmtFull(src.pak.modified_at)}</span> : null,
+                },
+                {
+                  label: "分发方式",
+                  value: `从 ${src?.host ?? "源机器"} 经 SSH 复制到各机器的工程目录。目标机上已有同样大小的文件就跳过。`,
+                },
+                {
+                  label: "删除",
+                  value: "只删这台机器上的文件，别的机器上的副本不动。",
+                },
+                {
+                  label: "命令",
+                  value: <CmdValue command={cmd} />,
+                  action: src ? copyAction(cmd) : undefined,
+                },
               ]}
             />
           </>
@@ -701,7 +804,10 @@ function PakInspector({ p, width, onClose, onGenerate }: { p: PakView; width: nu
           title={`删除 ${delFor.host} 上 ${v.name} 的 PAK？`}
           body="只删这台机器工程目录里的 DDC.ddp，别的机器上的副本不动。删掉之后，这台机器在 Zen 连不上时要从头编译。"
           props={[
-            { label: "影响", value: <span className="ry-mono">{delFor.host}</span> },
+            {
+              label: "影响",
+              value: <span className="ry-mono">{delFor.host}</span>,
+            },
             { label: "可恢复", value: "是，重新分发或生成即可" },
           ]}
           safeLabel="保留"
@@ -710,7 +816,13 @@ function PakInspector({ p, width, onClose, onGenerate }: { p: PakView; width: nu
           busy={del.isPending}
           onClose={() => setDelFor(null)}
           onConfirm={() =>
-            del.mutate({ projectId: v.id, machineId: delFor.id }, { onSuccess: () => (setDelFor(null), toast(`已删除 ${delFor.host} 上的 PAK`)), onError: (e) => toast(`删除失败：${errText(e)}`) })
+            del.mutate(
+              { projectId: v.id, machineId: delFor.id },
+              {
+                onSuccess: () => (setDelFor(null), toast(`已删除 ${delFor.host} 上的 PAK`)),
+                onError: (e) => toast(`删除失败：${errText(e)}`),
+              },
+            )
           }
         />
       )}
@@ -735,12 +847,7 @@ function legacyStatus(l: LegacyRow): [StatusKind, string] {
 }
 
 function legacyTitle(l: LegacyRow): ReactNode {
-  if (l.group === "host" && l.share)
-    return (
-      <span className={`ry-mono ${css.monoSec}`}>
-        {l.share.unc_path}
-      </span>
-    );
+  if (l.group === "host" && l.share) return <span className={`ry-mono ${css.monoSec}`}>{l.share.unc_path}</span>;
   if (l.group === "offline") return l.r.offline ? "离线，上线后再确认" : "读不到这台机器的配置";
   if (l.group === "clean") return "没有任何一处写着共享目录";
   return l.shadowedBy ? `写着，但没在用：被指向 Zen 的${CHANNEL_LABEL[l.shadowedBy.key]}盖住了` : "在用共享目录";
@@ -761,14 +868,7 @@ function LegacyTab() {
   const selected = ordered.find((r) => r.r.id === sel) ?? ordered.find((r) => r.group === "configured") ?? ordered[0] ?? null;
 
   return (
-    <Workspace
-      inspector={selected && <LegacyInspector l={selected} canPoint={!!server} width={inspW} onClose={() => setInsp(false)} onPoint={() => setPointFor(selected.r.id)} />}
-      inspectorOpen={inspOpen && !!selected}
-      inspectorWidth={inspW}
-      onInspectorWidth={setInspW}
-      minWidth={INSPECTOR_MIN}
-      maxWidth={INSPECTOR_MAX}
-    >
+    <div className="ry-card__stack">
       <Toolbar loc label="位置与对象操作">
         <Crumbs icon="cache" current="缓存" />
         <Spacer />
@@ -778,49 +878,58 @@ function LegacyTab() {
         <Sep />
         <InspectorToggle open={inspOpen} onChange={setInsp} />
       </Toolbar>
-      <DetailHead title="共享目录（旧版）" meta={<span>用一个网络共享文件夹当缓存。Zen 可用时不需要它，这一页留给还没迁完的机器，目标是让下面两组变空。</span>}>
-        <CacheTabs>
-          <IconButton icon="refresh" disabled={fetching} label={`重新读取各机器的配置 · 上次 ${hhmmss(updatedAt)}`} onClick={refetch} />
-        </CacheTabs>
-      </DetailHead>
-      <Table label="共享目录的使用情况">
-        <TableBody>
-          <HeadRow cols={LEGACY_COLS}>
-            <span />
-            <span>机器</span>
-            <span>情况</span>
-            <span>写在哪里</span>
-            <span>凭据</span>
-            <RowEnd>上次确认</RowEnd>
-          </HeadRow>
-          {LEGACY_GROUPS.map(([g, label]) => {
-            const list = rows.filter((r) => r.group === g);
-            if (!list.length) return null;
-            return [
-              <GroupRow key={`g-${g}`} label={label} count={list.length} />,
-              ...list.map((l) => {
-                const [kind, st] = legacyStatus(l);
-                const where = l.group === "host" ? l.share?.local_path : l.where.map((c) => CHANNEL_LABEL[c.key]).join("、");
-                const cred = l.group === "host" ? (l.share?.mode === "open" ? "不需要 · 来宾访问" : (l.share?.credential_alias ?? "—")) : "—";
-                return (
-                  <Row key={l.r.id} cols={LEGACY_COLS} selected={selected === l} onSelect={() => setSel(l.r.id)} onOpen={() => setInsp(true)}>
-                    <Status kind={kind} label={st} srOnly size="sm" />
-                    <span className={`ry-row__id ${base.idPrimary}`}>{l.r.host}</span>
-                    <RowTitle>{legacyTitle(l)}</RowTitle>
-                    <span className={`${base.sec} ${l.group === "host" ? "ry-mono" : ""}`}>{where || "—"}</span>
-                    <span className={base.sec}>{cred}</span>
-                    <RowEnd>{msTime(l.r.at)}</RowEnd>
-                  </Row>
-                );
-              }),
-            ];
-          })}
-        </TableBody>
-      </Table>
-      {pointFor != null && server && (
-        <ZenPointDialog server={server} machines={reads.filter((r) => r.id === pointFor)} projects={views} initialScope="project" onClose={() => setPointFor(null)} />
-      )}
-    </Workspace>
+      <div className="ry-card__body">
+        <Workspace
+          inspector={selected && <LegacyInspector l={selected} canPoint={!!server} width={inspW} onClose={() => setInsp(false)} onPoint={() => setPointFor(selected.r.id)} />}
+          inspectorOpen={inspOpen && !!selected}
+          inspectorWidth={inspW}
+          onInspectorWidth={setInspW}
+          minWidth={INSPECTOR_MIN}
+          maxWidth={INSPECTOR_MAX}
+        >
+          <DetailHead title="共享目录（旧版）" meta={<span>用一个网络共享文件夹当缓存。Zen 可用时不需要它，这一页留给还没迁完的机器，目标是让下面两组变空。</span>}>
+            <CacheTabs>
+              <IconButton icon="refresh" disabled={fetching} label={`重新读取各机器的配置 · 上次 ${hhmmss(updatedAt)}`} onClick={refetch} />
+            </CacheTabs>
+          </DetailHead>
+          <Table label="共享目录的使用情况">
+            <TableBody>
+              <HeadRow cols={LEGACY_COLS}>
+                <span />
+                <span>机器</span>
+                <span>情况</span>
+                <span>写在哪里</span>
+                <span>凭据</span>
+                <RowEnd>上次确认</RowEnd>
+              </HeadRow>
+              {LEGACY_GROUPS.map(([g, label]) => {
+                const list = rows.filter((r) => r.group === g);
+                if (!list.length) return null;
+                return [
+                  <GroupRow key={`g-${g}`} label={label} count={list.length} />,
+                  ...list.map((l) => {
+                    const [kind, st] = legacyStatus(l);
+                    const where = l.group === "host" ? l.share?.local_path : l.where.map((c) => CHANNEL_LABEL[c.key]).join("、");
+                    const cred = l.group === "host" ? (l.share?.mode === "open" ? "不需要 · 来宾访问" : (l.share?.credential_alias ?? "—")) : "—";
+                    return (
+                      <Row key={l.r.id} cols={LEGACY_COLS} selected={selected === l} onSelect={() => setSel(l.r.id)} onOpen={() => setInsp(true)}>
+                        <Status kind={kind} label={st} srOnly size="sm" />
+                        <span className={`ry-row__id ${base.idPrimary}`}>{l.r.host}</span>
+                        <RowTitle>{legacyTitle(l)}</RowTitle>
+                        <span className={`${base.sec} ${l.group === "host" ? "ry-mono" : ""}`}>{where || "—"}</span>
+                        <span className={base.sec}>{cred}</span>
+                        <RowEnd>{msTime(l.r.at)}</RowEnd>
+                      </Row>
+                    );
+                  }),
+                ];
+              })}
+            </TableBody>
+          </Table>
+          {pointFor != null && server && <ZenPointDialog server={server} machines={reads.filter((r) => r.id === pointFor)} projects={views} initialScope="project" onClose={() => setPointFor(null)} />}
+        </Workspace>
+      </div>
+    </div>
   );
 }
 
@@ -883,11 +992,24 @@ function LegacyInspector({ l, canPoint, width, onClose, onPoint }: { l: LegacyRo
         ) : l.group === "host" && l.share ? (
           <Props
             items={[
-              { label: "共享", value: <span className="ry-mono">{l.share.unc_path}</span> },
-              { label: "本地目录", value: <span className="ry-mono">{l.share.local_path}</span> },
-              { label: "访问方式", value: l.share.mode === "open" ? "来宾访问，不需要凭据" : "专用账户访问" },
+              {
+                label: "共享",
+                value: <span className="ry-mono">{l.share.unc_path}</span>,
+              },
+              {
+                label: "本地目录",
+                value: <span className="ry-mono">{l.share.local_path}</span>,
+              },
+              {
+                label: "访问方式",
+                value: l.share.mode === "open" ? "来宾访问，不需要凭据" : "专用账户访问",
+              },
               { label: "凭据", value: l.share.credential_alias ?? null },
-              { label: "命令", value: <CmdValue command="voloctl share list" />, action: copyAction("voloctl share list") },
+              {
+                label: "命令",
+                value: <CmdValue command="voloctl share list" />,
+                action: copyAction("voloctl share list"),
+              },
             ]}
           />
         ) : (
@@ -895,7 +1017,9 @@ function LegacyInspector({ l, canPoint, width, onClose, onPoint }: { l: LegacyRo
             {l.shadowedBy && (
               <Note kind="attention" icon="attention">
                 <p>
-                  {l.where.map((c) => CHANNEL_LABEL[c.key]).join("、")}里还写着共享目录。现在不生效，但指向 Zen 的{CHANNEL_LABEL[l.shadowedBy.key]}一旦被移除，这台机器会退回共享目录。
+                  {l.where.map((c) => CHANNEL_LABEL[c.key]).join("、")}
+                  里还写着共享目录。现在不生效，但指向 Zen 的{CHANNEL_LABEL[l.shadowedBy.key]}
+                  一旦被移除，这台机器会退回共享目录。
                 </p>
               </Note>
             )}
@@ -927,11 +1051,19 @@ function LegacyInspector({ l, canPoint, width, onClose, onPoint }: { l: LegacyRo
                 );
               })}
             </ol>
+            <InspectorLabel>属性</InspectorLabel>
             <Props
               items={[
-                { label: "工程", value: projects.length ? `${projects.join("、")} 的配置里${projects.length > 1 ? "都" : ""}写着` : null },
+                {
+                  label: "工程",
+                  value: projects.length ? `${projects.join("、")} 的配置里${projects.length > 1 ? "都" : ""}写着` : null,
+                },
                 { label: "凭据", value: null },
-                { label: "命令", value: <CmdValue command={cmd} />, action: copyAction(cmd) },
+                {
+                  label: "命令",
+                  value: <CmdValue command={cmd} />,
+                  action: copyAction(cmd),
+                },
               ]}
             />
           </>
@@ -940,4 +1072,3 @@ function LegacyInspector({ l, canPoint, width, onClose, onPoint }: { l: LegacyRo
     </Inspector>
   );
 }
-

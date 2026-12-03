@@ -31,13 +31,13 @@ export interface StatusProps {
   label: string;
   srOnly?: boolean;
   pill?: boolean;
-  /** 图标尺寸；默认 pill / 有可见文字时用 sm，纯图标用 md。 */
+  /** 图标尺寸；默认 sm（画布 Status：.ry-status svg = icon-sm 14px）。 */
   size?: "md" | "sm";
   className?: string;
 }
 
 export function Status({ kind, label, srOnly, pill, size, className }: StatusProps) {
-  const iconSize = size ?? (srOnly ? "md" : "sm");
+  const iconSize = size ?? "sm";
   return (
     <span className={cx("ry-status", CLASS[kind], pill && "ry-status--pill", className)}>
       <Icon name={ICON[kind]} size={iconSize} spin={kind === "running"} />

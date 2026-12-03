@@ -10,6 +10,7 @@ import { isTauri, VoloInvokeError } from "@/api/invoke";
 import { errText } from "@/lib/toast";
 import type { ProjectConfig, RecentProject, StageType } from "@/api/types";
 import { persistOptions } from "@/lib/persist";
+import { useNav } from "@/lib/nav";
 
 interface StageSel {
   path: string | null;
@@ -17,7 +18,15 @@ interface StageSel {
 }
 
 export const useStageSel = create<StageSel>()(
-  persist((set) => ({ path: null, setPath: (path) => set({ path }) }), persistOptions<StageSel, Pick<StageSel, "path">>("stage", 1, ({ path }) => ({ path }))),
+  persist(
+    (set, get) => ({
+      path: null,
+      setPath: (path) => {
+        /* 换了 Stage，上一个 Stage 的对象页签（摄影机、屏幕……）在新 Stage 里找不到，一并关掉。 */
+        if (path !== get().path) useNav.getState().dropStageTabs();
+        set({ path });
+      },
+    }), persistOptions<StageSel, Pick<StageSel, "path">>("stage", 1, ({ path }) => ({ path }))),
 );
 
 export const stageKeys = {

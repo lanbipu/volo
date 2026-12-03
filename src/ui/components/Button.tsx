@@ -39,20 +39,22 @@ export interface IconButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonEle
   icon: IconName;
   label: string;
   size?: "md" | "sm";
+  /** nav = 导航 / 顶栏 / 状态栏里的 text-nav 色（画布 IconButton tone=nav）。 */
+  tone?: "default" | "nav";
   fill?: boolean;
   pressed?: boolean;
   iconSize?: "md" | "sm";
 }
 
 export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(function IconButton(
-  { icon, label, size = "md", fill, pressed, iconSize, className, ...rest },
+  { icon, label, size = "md", tone = "default", fill, pressed, iconSize, className, ...rest },
   ref,
 ) {
   return (
     <button
       ref={ref}
       type="button"
-      className={cx("ry-iconbtn", size === "sm" && "ry-iconbtn--sm", fill && "ry-iconbtn--fill", className)}
+      className={cx("ry-iconbtn", size === "sm" && "ry-iconbtn--sm", tone === "nav" && "ry-iconbtn--nav", fill && "ry-iconbtn--fill", className)}
       aria-label={label}
       data-tip={label}
       aria-pressed={pressed}

@@ -10,9 +10,9 @@ import { errText, toast } from "@/lib/toast";
 import {
   Button,
   ConfirmDialog,
-  Crumbs,
   Empty,
   HeadRow,
+  Icon,
   IconButton,
   Inspector,
   InspectorBody,
@@ -24,13 +24,12 @@ import {
   Props,
   Row,
   RowEnd,
-  RowTitle,
   Sep,
   Spacer,
   Status,
   Table,
   TableBody,
-  Toolbar,
+  LocationBar,
   ToolTabs,
   Workspace,
   type StatusKind,
@@ -39,7 +38,7 @@ import { useClusterUi } from "../model/clusterUi";
 import { fmtFull } from "../model/machines";
 import { copyPsoText, humanBytes, projectKeys, PROJECT_KIND, PROJECT_STATE_LABEL, useDeleteProject, useDiscover, useProjects, type CopyView, type ProjectView } from "../model/projects";
 import { PsoSettingsForm } from "./PsoSettingsForm";
-import css from "./cache.module.css";
+import css from "./projects.module.css";
 
 const COLS = "16px 96px minmax(180px, 1fr) 150px 110px 110px 72px";
 
@@ -59,21 +58,28 @@ export function ProjectDetail({ id }: { id: number }) {
   const tabId = `project:${id}`;
 
   useEffect(() => {
-    if (v) updateObject("projects", tabId, { label: v.name, status: v.state, statusLabel: PROJECT_STATE_LABEL[v.state] });
+    if (v)
+      updateObject("projects", tabId, {
+        label: v.name,
+        status: v.state,
+        statusLabel: PROJECT_STATE_LABEL[v.state],
+      });
   }, [v, tabId, updateObject]);
 
   if (!v) {
     return (
-      <main className="ry-main">
-        <Toolbar loc label="位置与对象操作">
-          <Crumbs icon="project" trail={[{ label: "工程", onClick: () => showList("projects") }]} current="—" />
-        </Toolbar>
-        {!loading && (
-          <Empty icon="project" title="这个工程已不在 Volo 里" actions={<Button onClick={() => closeObject("projects", tabId)}>关闭页签</Button>}>
-            它的记录可能已被移除。重新扫描工程可以找回。
-          </Empty>
-        )}
-      </main>
+      <div className="ry-card__stack">
+        <LocationBar icon="project" trail={[{ label: "工程", onClick: () => showList("projects") }]} current="—" />
+        <div className="ry-card__body">
+          <main className="ry-main">
+            {!loading && (
+              <Empty icon="project" title="这个工程已不在 Volo 里" actions={<Button onClick={() => closeObject("projects", tabId)}>关闭页签</Button>}>
+                它的记录可能已被移除。重新扫描工程可以找回。
+              </Empty>
+            )}
+          </main>
+        </div>
+      </div>
     );
   }
   return <Detail v={v} />;
@@ -89,7 +95,11 @@ function Detail({ v }: { v: ProjectView }) {
   const inspW = useNav((s) => s.inspectorWidth);
   const setInspW = useNav((s) => s.setInspectorWidth);
   const { stage } = useCurrentStage();
-  const member = useQuery({ queryKey: ["stage", "membership", stage?.stageId ?? ""], queryFn: () => getStageMembership(stage?.stageId as string), enabled: isTauri() && !!stage?.stageId });
+  const member = useQuery({
+    queryKey: ["stage", "membership", stage?.stageId ?? ""],
+    queryFn: () => getStageMembership(stage?.stageId as string),
+    enabled: isTauri() && !!stage?.stageId,
+  });
   const discover = useDiscover();
   const remove = useDeleteProject();
   const moreRef = useRef<HTMLButtonElement>(null);
@@ -110,7 +120,13 @@ function Detail({ v }: { v: ProjectView }) {
   const rescan = () => {
     const ids = v.copies.filter((c) => !c.offline).map((c) => c.loc.machine_id);
     const roots = Array.from(new Set(v.copies.map((c) => c.loc.abs_path.replace(/[\\/][^\\/]+[\\/]?$/, "")).filter(Boolean)));
-    discover.mutate({ machineIds: ids, roots }, { onSuccess: (r) => toast(`重新扫描完成 · ${r.found} 个位置`), onError: (e) => toast(`扫描失败：${errText(e)}`) });
+    discover.mutate(
+      { machineIds: ids, roots },
+      {
+        onSuccess: (r) => toast(`重新扫描完成 · ${r.found} 个位置`),
+        onError: (e) => toast(`扫描失败：${errText(e)}`),
+      },
+    );
   };
   const ordered = [...v.copies].sort((a, b) => {
     const rank = (c: CopyView) => (c.offline ? 3 : c.pso?.status === "degraded" ? 0 : c.pso?.status === "ok" ? 2 : 1);
@@ -118,15 +134,11 @@ function Detail({ v }: { v: ProjectView }) {
   });
   const selected = ordered.find((c) => c.loc.machine_id === sel) ?? ordered[0] ?? null;
 
-  const inspector = (
-    <ProjectInspector v={v} width={inspW} onClose={() => setInsp(false)} />
-  );
+  const inspector = <ProjectInspector v={v} width={inspW} onClose={() => setInsp(false)} />;
 
   return (
-    <Workspace inspector={inspector} inspectorOpen={inspOpen} inspectorWidth={inspW} onInspectorWidth={setInspW} minWidth={INSPECTOR_MIN} maxWidth={INSPECTOR_MAX}>
-      <Toolbar loc label="位置与对象操作">
-        <Crumbs icon="project" trail={[{ label: "工程", onClick: () => showList("projects") }]} current={v.name} />
-        <Spacer />
+    <div className="ry-card__stack">
+      <LocationBar icon="project" trail={[{ label: "工程", onClick: () => showList("projects") }]} current={v.name}>
         <Button icon="file" onClick={() => (focusPak(v.id), go("cache"))}>
           生成 PAK
         </Button>
@@ -147,109 +159,142 @@ function Detail({ v }: { v: ProjectView }) {
         )}
         <Sep />
         <InspectorToggle open={inspOpen} onChange={setInsp} />
-      </Toolbar>
-
-      <div className={`ry-detail ${css.detailTop}`}>
-        <div className={`ry-detail__head ${css.detailHead}`}>
-          <h1 className="ry-detail__title">{v.name}</h1>
-          <div className="ry-detail__meta">
-            <Status kind={PROJECT_KIND[v.state]} label={PROJECT_STATE_LABEL[v.state]} pill />
-            {v.ue && <span>UE {v.ue}</span>}
-            <span>{v.copies.length} 台机器上有它</span>
-            {v.source && <span>源机器 {v.source.host}</span>}
-            <span className="ry-mono">{v.uproject}.uproject</span>
-            {stage && member.data?.project_ids.includes(v.id) && <span>Stage：{stage.name}</span>}
+      </LocationBar>
+      <div className="ry-card__body">
+        <Workspace inspector={inspector} inspectorOpen={inspOpen} inspectorWidth={inspW} onInspectorWidth={setInspW} minWidth={INSPECTOR_MIN} maxWidth={INSPECTOR_MAX}>
+          <div className={`ry-detail ${css.detailTop}`}>
+            <div className="ry-detail__head">
+              <div className="ry-detail__titlerow">
+                <span className="ry-detail__tile" aria-hidden="true">
+                  <Icon name="project" />
+                </span>
+                <h1 className="ry-detail__title">{v.name}</h1>
+              </div>
+              <div className="ry-detail__meta">
+                <Status kind={PROJECT_KIND[v.state]} label={PROJECT_STATE_LABEL[v.state]} pill />
+                {v.ue && <span>UE {v.ue}</span>}
+                <span>{v.copies.length} 台机器上有它</span>
+                {v.source && <span>源机器 {v.source.host}</span>}
+                <span className="ry-mono">{v.uproject}.uproject</span>
+                {stage && member.data?.project_ids.includes(v.id) && <span>Stage：{stage.name}</span>}
+              </div>
+            </div>
+            <div className="ry-detail__tools">
+              <ToolTabs
+                label="工程内容"
+                value={tab}
+                onChange={setTab}
+                tabs={[
+                  { key: "copies", label: "各机器上的状况" },
+                  { key: "activity", label: "活动" },
+                ]}
+              />
+              <Spacer />
+              {tab === "copies" && <Meta>一行是这个工程在一台机器上的副本</Meta>}
+            </div>
           </div>
-        </div>
-        <div className="ry-detail__tools">
-          <ToolTabs label="工程内容" value={tab} onChange={setTab} tabs={[{ key: "copies", label: "各机器上的状况" }, { key: "activity", label: "活动" }]} />
-          <Spacer />
-          {tab === "copies" && <Meta>一行是这个工程在一台机器上的副本</Meta>}
-        </div>
+
+          {tab === "copies" ? (
+            <Table label={`${v.name} 在各机器上的状况`}>
+              <TableBody>
+                <HeadRow cols={COLS}>
+                  <span />
+                  <span>机器</span>
+                  <span>路径</span>
+                  <span>缓存指向</span>
+                  <span>PAK 预置包</span>
+                  <span>PSO 预热</span>
+                  <RowEnd>大小</RowEnd>
+                </HeadRow>
+                {ordered.map((c) => {
+                  const [kind, label] = copyKind(c);
+                  const size = sizes[v.copies.indexOf(c)]?.data?.size_bytes;
+                  const isSrc = c === v.source;
+                  return (
+                    <Row key={c.loc.machine_id} cols={COLS} selected={selected === c} onSelect={() => setSel(c.loc.machine_id)} onOpen={() => setInsp(true)}>
+                      <Status kind={kind} label={label} srOnly />
+                      <span className={`ry-row__id ${css.idPrimary}`}>{c.host}</span>
+                      {isSrc ? (
+                        <span className="ry-row__title">
+                          <span className={`ry-mono ${css.pathInTitle}`}>{c.loc.abs_path}</span>
+                        </span>
+                      ) : (
+                        <span className={`ry-mono ${css.sec}`}>{c.loc.abs_path}</span>
+                      )}
+                      <span className={css.sec}>—</span>
+                      <span className={css.sec}>{c.offline ? "—" : c.pak ? (isSrc ? "有 · 在这台生成" : "有") : "没有"}</span>
+                      <span className={css.sec}>{copyPsoText(c)}</span>
+                      <RowEnd>{c.offline ? "—" : humanBytes(size)}</RowEnd>
+                    </Row>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          ) : (
+            <div className={css.pane}>
+              <Empty icon="clock" title="还没有活动记录">
+                这个工程的扫描、生成 PAK 与预热记录接入后会显示在这里。
+              </Empty>
+            </div>
+          )}
+
+          {confirm && (
+            <ConfirmDialog
+              title={`从 Volo 移除 ${v.name} 的记录？`}
+              body="只删除 Volo 里这个工程和它在各机器上的位置记录，磁盘上的工程文件、PAK 和缓存都不动。重新扫描就能找回。"
+              props={[
+                {
+                  label: "影响",
+                  value: <span className="ry-mono">{v.copies.map((c) => c.host).join(" · ") || "—"}</span>,
+                },
+                { label: "可恢复", value: "是，重新扫描工程即可" },
+              ]}
+              command={`voloctl project delete ${v.id} --yes`}
+              safeLabel="保留"
+              dangerLabel="移除记录"
+              dangerIcon="close"
+              busy={remove.isPending}
+              onClose={() => setConfirm(false)}
+              onConfirm={() =>
+                remove.mutate(v.id, {
+                  onSuccess: () => {
+                    setConfirm(false);
+                    closeObject("projects", `project:${v.id}`);
+                    toast(`已移除 ${v.name} 的记录`);
+                  },
+                  onError: (e) => toast(`移除失败：${errText(e)}`),
+                })
+              }
+            />
+          )}
+        </Workspace>
       </div>
-
-      {tab === "copies" ? (
-        <Table label={`${v.name} 在各机器上的状况`}>
-          <TableBody>
-            <HeadRow cols={COLS}>
-              <span />
-              <span>机器</span>
-              <span>路径</span>
-              <span>缓存指向</span>
-              <span>PAK 预置包</span>
-              <span>PSO 预热</span>
-              <RowEnd>大小</RowEnd>
-            </HeadRow>
-            {ordered.map((c) => {
-              const [kind, label] = copyKind(c);
-              const size = sizes[v.copies.indexOf(c)]?.data?.size_bytes;
-              const isSrc = c === v.source;
-              return (
-                <Row key={c.loc.machine_id} cols={COLS} selected={selected === c} onSelect={() => setSel(c.loc.machine_id)} onOpen={() => setInsp(true)}>
-                  <Status kind={kind} label={label} srOnly />
-                  <span className={`ry-row__id ${css.idPrimary}`}>{c.host}</span>
-                  {isSrc ? (
-                    <RowTitle>
-                      <span className={`ry-mono ${css.pathInTitle}`}>{c.loc.abs_path}</span>
-                    </RowTitle>
-                  ) : (
-                    <span className={`ry-mono ${css.sec}`}>{c.loc.abs_path}</span>
-                  )}
-                  <span className={css.sec}>—</span>
-                  <span className={css.sec}>{c.offline ? "—" : c.pak ? (isSrc ? "有 · 在这台生成" : "有") : "没有"}</span>
-                  <span className={css.sec}>{copyPsoText(c)}</span>
-                  <RowEnd>{c.offline ? "—" : humanBytes(size)}</RowEnd>
-                </Row>
-              );
-            })}
-          </TableBody>
-        </Table>
-      ) : (
-        <div className={css.pane}>
-          <Empty icon="clock" title="还没有活动记录">
-            这个工程的扫描、生成 PAK 与预热记录接入后会显示在这里。
-          </Empty>
-        </div>
-      )}
-
-      {confirm && (
-        <ConfirmDialog
-          title={`从 Volo 移除 ${v.name} 的记录？`}
-          body="只删除 Volo 里这个工程和它在各机器上的位置记录，磁盘上的工程文件、PAK 和缓存都不动。重新扫描就能找回。"
-          props={[
-            { label: "影响", value: <span className="ry-mono">{v.copies.map((c) => c.host).join(" · ") || "—"}</span> },
-            { label: "可恢复", value: "是，重新扫描工程即可" },
-          ]}
-          command={`voloctl project delete ${v.id} --yes`}
-          safeLabel="保留"
-          dangerLabel="移除记录"
-          dangerIcon="close"
-          busy={remove.isPending}
-          onClose={() => setConfirm(false)}
-          onConfirm={() =>
-            remove.mutate(v.id, {
-              onSuccess: () => {
-                setConfirm(false);
-                closeObject("projects", `project:${v.id}`);
-                toast(`已移除 ${v.name} 的记录`);
-              },
-              onError: (e) => toast(`移除失败：${errText(e)}`),
-            })
-          }
-        />
-      )}
-    </Workspace>
+    </div>
   );
 }
 
 function ProjectInspector({ v, width, onClose }: { v: ProjectView; width: number; onClose: () => void }) {
   const [tab, setTab] = useState<"pso" | "props">("pso");
-  const firstSeen = v.copies.map((c) => c.loc.discovered_at).filter((x): x is string => !!x).sort()[0] ?? null;
+  const firstSeen =
+    v.copies
+      .map((c) => c.loc.discovered_at)
+      .filter((x): x is string => !!x)
+      .sort()[0] ?? null;
   return (
     <Inspector width={width}>
       <InspectorHead
         onClose={onClose}
-        tabs={<ToolTabs label="Inspector 内容" value={tab} onChange={setTab} tabs={[{ key: "pso", label: "预跑设置" }, { key: "props", label: "属性" }]} />}
+        tabs={
+          <ToolTabs
+            label="Inspector 内容"
+            value={tab}
+            onChange={setTab}
+            tabs={[
+              { key: "pso", label: "预跑设置" },
+              { key: "props", label: "属性" },
+            ]}
+          />
+        }
         meta={
           tab === "pso" ? (
             <>
@@ -269,11 +314,20 @@ function ProjectInspector({ v, width, onClose }: { v: ProjectView; width: number
           <Props
             items={[
               { label: "名称", value: v.name },
-              { label: "工程文件", value: <span className="ry-mono">{v.uproject}.uproject</span> },
+              {
+                label: "工程文件",
+                value: <span className="ry-mono">{v.uproject}.uproject</span>,
+              },
               { label: "引擎", value: v.ue ? `UE ${v.ue}` : null },
-              { label: "GUID", value: v.raw.uproject_guid ? <span className="ry-mono">{v.raw.uproject_guid}</span> : null },
+              {
+                label: "GUID",
+                value: v.raw.uproject_guid ? <span className="ry-mono">{v.raw.uproject_guid}</span> : null,
+              },
               { label: "副本", value: `${v.copies.length} 台机器` },
-              { label: "发现于", value: firstSeen ? <span className="ry-num">{fmtFull(firstSeen)}</span> : null },
+              {
+                label: "发现于",
+                value: firstSeen ? <span className="ry-num">{fmtFull(firstSeen)}</span> : null,
+              },
             ]}
           />
         )}

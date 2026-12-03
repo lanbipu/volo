@@ -14,6 +14,10 @@ body {
 
 input, textarea, [contenteditable="true"] { -webkit-user-select: text; }
 
+/* 原生滚动条、表单控件跟随主题（否则暗色下 WKWebView 画白底滚动条）。 */
+[data-theme="dark"] { color-scheme: dark; }
+[data-theme="light"] { color-scheme: light; }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms; transition-duration: 0.01ms; }
 }

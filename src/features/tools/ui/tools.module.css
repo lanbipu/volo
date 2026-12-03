@@ -29,10 +29,6 @@
 }
 
 /* 键控 · 画面 */
-.keyView {
-  margin-bottom: 0;
-}
-
 .keyArea {
   position: absolute;
   inset: 0;
@@ -173,7 +169,6 @@
   text-align: center;
 }
 
-.legend .keySelected,
 .keySelected {
   border-color: var(--text-primary);
   background: var(--surface-selected);

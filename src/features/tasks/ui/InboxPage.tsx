@@ -1,7 +1,7 @@
 /* 待处理（设计：Inbox.dc.html）。条目从现状推出来，现状好了自动移到“已处理”。 */
 import { useEffect, useRef, useState } from "react";
 import { useInspector, useNav, INSPECTOR_MAX, INSPECTOR_MIN } from "@/lib/nav";
-import { Button, ChipFilter, Crumbs, Empty, Inspector, InspectorBody, InspectorHead, InspectorToggle, Props, Search, Sep, Skel, Spacer, Status, Table, TableBody, Toolbar, Workspace } from "@/ui";
+import { Button, ChipFilter, Empty, Inspector, InspectorBody, InspectorHead, InspectorLabel, InspectorToggle, LocationBar, Props, Search, Sep, Skel, Spacer, Status, Table, TableBody, Toolbar, Workspace } from "@/ui";
 import { fullAt } from "../model/tasks";
 import { useTasks } from "../model/tasks";
 import { useInbox, useInboxStore, type DoneIssue } from "../model/inbox";
@@ -67,17 +67,16 @@ export function InboxPage() {
   );
 
   return (
-    <Workspace inspector={inspector} inspectorOpen={inspOpen} inspectorWidth={inspW} onInspectorWidth={setInspW} minWidth={INSPECTOR_MIN} maxWidth={INSPECTOR_MAX}>
-      <Toolbar loc label="位置与对象操作">
-        <Crumbs icon="inbox" current="待处理" />
-        <Spacer />
+    <div className="ry-card__stack">
+      <LocationBar icon="inbox" current="待处理">
         <Button variant="ghost" icon="check" disabled={!inbox.unread} onClick={() => markRead(inbox.issues.map((i) => i.id))}>
           全部标为已读
         </Button>
         <Sep />
         <InspectorToggle open={inspOpen} onChange={setInsp} />
-      </Toolbar>
-
+      </LocationBar>
+      <div className="ry-card__body">
+    <Workspace inspector={inspector} inspectorOpen={inspOpen} inspectorWidth={inspW} onInspectorWidth={setInspW} minWidth={INSPECTOR_MIN} maxWidth={INSPECTOR_MAX}>
       <Toolbar label="视图：筛选、搜索与显示">
         <ChipFilter label="按来源筛选" options={options} value={filter} onChange={setFilter} />
         <Spacer />
@@ -115,6 +114,8 @@ export function InboxPage() {
         </TableBody>
       </Table>
     </Workspace>
+      </div>
+    </div>
   );
 }
 
@@ -132,6 +133,7 @@ function DoneInspector({ item, width, onClose }: { item: DoneIssue; width: numbe
         title={item.title}
       />
       <InspectorBody>
+        <InspectorLabel>属性</InspectorLabel>
         <Props
           items={[
             { label: "说明", value: item.sub },

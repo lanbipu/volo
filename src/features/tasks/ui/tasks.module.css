@@ -33,3 +33,8 @@
 .params {
   max-width: 560px;
 }
+
+/* Inspector：属性标题后的表（设计：margin-top 20px）。 */
+.propsAfterLabel {
+  margin-top: 20px;
+}

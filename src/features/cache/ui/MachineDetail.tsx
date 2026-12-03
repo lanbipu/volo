@@ -9,7 +9,6 @@ import {
   Button,
   Chip,
   ConfirmDialog,
-  Crumbs,
   Empty,
   GroupRow,
   Group,
@@ -18,7 +17,10 @@ import {
   Inspector,
   InspectorBody,
   InspectorHead,
+  InspectorLabel,
   InspectorToggle,
+  Icon,
+  LocationBar,
   Menu,
   MenuItem,
   Props,
@@ -29,7 +31,6 @@ import {
   Status,
   Table,
   TableBody,
-  Toolbar,
   ToolTabs,
   Workspace,
   type StatusKind,
@@ -56,7 +57,7 @@ import {
   type MachineView,
 } from "../model/machines";
 import { PromptDialog } from "./PromptDialog";
-import css from "./cache.module.css";
+import css from "./machines.module.css";
 
 type Tab = "checks" | "projects" | "props" | "activity";
 type Source = "all" | "health" | "ini";
@@ -126,16 +127,18 @@ export function MachineDetail({ id }: { id: number }) {
 
   if (!v) {
     return (
-      <main className="ry-main">
-        <Toolbar loc label="位置与对象操作">
-          <Crumbs icon="machine" trail={[{ label: "机器", onClick: () => showList("machines") }]} current="—" />
-        </Toolbar>
-        {!loading && (
-          <Empty icon="machine" title="这台机器已不在集群里" actions={<Button onClick={() => closeObject("machines", tabId)}>关闭页签</Button>}>
-            它可能已被移除。回到机器列表可以重新添加。
-          </Empty>
-        )}
-      </main>
+      <div className="ry-card__stack">
+        <LocationBar icon="machine" trail={[{ label: "机器", onClick: () => showList("machines") }]} current="—" />
+        <div className="ry-card__body">
+          <main className="ry-main">
+            {!loading && (
+              <Empty icon="machine" title="这台机器已不在集群里" actions={<Button onClick={() => closeObject("machines", tabId)}>关闭页签</Button>}>
+                它可能已被移除。回到机器列表可以重新添加。
+              </Empty>
+            )}
+          </main>
+        </div>
+      </div>
     );
   }
   return <Detail v={v} healthAt={healthAt} />;
@@ -194,10 +197,8 @@ function Detail({ v, healthAt }: { v: MachineView; healthAt: string | null }) {
     tab === "checks" && selected ? <ItemInspector v={v} item={selected} healthAt={healthAt} width={inspW} onClose={() => setInsp(false)} onInspect={runInspect} inspecting={inspect.isPending} /> : null;
 
   return (
-    <Workspace inspector={inspector} inspectorOpen={inspOpen} inspectorWidth={inspW} onInspectorWidth={setInspW} minWidth={INSPECTOR_MIN} maxWidth={INSPECTOR_MAX}>
-      <Toolbar loc label="位置与对象操作">
-        <Crumbs icon="machine" trail={[{ label: "机器", onClick: () => showList("machines") }]} current={v.host} />
-        <Spacer />
+    <div className="ry-card__stack">
+      <LocationBar icon="machine" trail={[{ label: "机器", onClick: () => showList("machines") }]} current={v.host}>
         <Button icon="refresh" busy={inspect.isPending} disabled={v.state === "offline"} onClick={runInspect}>
           重新巡检
         </Button>
@@ -221,16 +222,22 @@ function Detail({ v, healthAt }: { v: MachineView; healthAt: string | null }) {
         )}
         <Sep />
         <InspectorToggle open={inspOpen} onChange={setInsp} />
-      </Toolbar>
-
+      </LocationBar>
+      <div className="ry-card__body">
+        <Workspace inspector={inspector} inspectorOpen={inspOpen} inspectorWidth={inspW} onInspectorWidth={setInspW} minWidth={INSPECTOR_MIN} maxWidth={INSPECTOR_MAX}>
       <div className={`ry-detail ${css.detailTop}`}>
-        <div className={`ry-detail__head ${css.detailHead}`}>
-          <h1 className="ry-detail__title">{v.host}</h1>
+        <div className="ry-detail__head">
+          <div className="ry-detail__titlerow">
+            <span className="ry-detail__tile" aria-hidden="true">
+              <Icon name="machine" />
+            </span>
+            <h1 className="ry-detail__title">{v.host}</h1>
+          </div>
           <div className="ry-detail__meta">
             <Status kind={ITEM_KIND[v.state]} label={STATE_LABEL[v.state]} pill />
             <span>{ROLE_LABEL[v.role]}</span>
             <span className="ry-mono">{v.ip}</span>
-            {v.output && <span>上屏 · {v.output.node}</span>}
+            {v.output && <span>输出 · {v.output.node}</span>}
             {(ue || v.ueUser) && (
               <span>
                 {ue ? `UE ${ue.version}` : "UE —"}
@@ -311,6 +318,7 @@ function Detail({ v, healthAt }: { v: MachineView; healthAt: string | null }) {
       {tab === "props" && (
         <div className={css.pane}>
           <div className={css.paneInner}>
+            <InspectorLabel>属性</InspectorLabel>
             <Props
               items={[
                 { label: "名称", value: v.host },
@@ -395,7 +403,9 @@ function Detail({ v, healthAt }: { v: MachineView; healthAt: string | null }) {
           }
         />
       )}
-    </Workspace>
+        </Workspace>
+      </div>
+    </div>
   );
 }
 
@@ -481,6 +491,7 @@ function ItemInspector({ v, item, healthAt, width, onClose, onInspect, inspectin
                 </div>
               </div>
             )}
+            <InspectorLabel>属性</InspectorLabel>
             <Props
               items={[
                 { label: "文件", value: <span className="ry-mono">{f.file_path}</span> },
@@ -496,6 +507,7 @@ function ItemInspector({ v, item, healthAt, width, onClose, onInspect, inspectin
         {tab === "detail" && c && (
           <>
             {(c.remediation || c.message) && <p className={css.lead}>{item.state === "failed" ? c.remediation || c.message : c.message}</p>}
+            <InspectorLabel>属性</InspectorLabel>
             <Props
               items={[
                 { label: "探测项", value: <span className="ry-mono">{c.key}</span> },
@@ -512,6 +524,7 @@ function ItemInspector({ v, item, healthAt, width, onClose, onInspect, inspectin
               {pso.copy.pso?.invalidation_reasons.map((r) => `${PSO_REASON[r.reason] ?? r.reason}${r.detail ? `（${r.detail}）` : ""}`).join("；") || "PSO 缓存已过期"}
               ，原有的 PSO 缓存在这台机器上不再适用。
             </p>
+            <InspectorLabel>属性</InspectorLabel>
             <Props
               items={[
                 { label: "工程", value: pso.project.name },

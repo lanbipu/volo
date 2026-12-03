@@ -9,7 +9,7 @@ import type { ProbedHost } from "@/api/types";
 import { useCurrentStage } from "@/features/stage";
 import { errText, toast } from "@/lib/toast";
 import { Button, Dialog, DialogBody, Field, Fields, Icon, Seg, Select, TextInput } from "@/ui";
-import css from "./cache.module.css";
+import css from "./machines.module.css";
 
 type Mode = "scan" | "usb" | "manual";
 
@@ -98,7 +98,7 @@ export function AddMachineDialog({ existing, onClose }: { existing: string[]; on
   );
 
   return (
-    <Dialog title="添加机器" width={560} onClose={onClose} actions={actions}>
+    <Dialog title="添加机器" width={750} onClose={onClose} actions={actions}>
       <DialogBody>入网是给一台机器装好远程管理用的密钥。装过之后，Volo 才能在它上面巡检、部署和上屏。</DialogBody>
       <Fields style={{ marginTop: 16 }}>
         <Seg

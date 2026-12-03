@@ -44,7 +44,10 @@ export function StageSwitcher({ onSearch }: { onSearch: () => void }) {
         <Icon name="chevron-down" size="sm" />
       </button>
       <span className="ry-toolbar__spacer" />
-      <IconButton icon="search" label="搜索或跳转" onClick={onSearch} />
+      <span className="ry-sidebar__ws-actions">
+        <IconButton tone="nav" icon="search" label="搜索或跳转" onClick={onSearch} />
+        <IconButton fill icon="compose" label="新建 Stage" onClick={() => setCreating(true)} />
+      </span>
       {menuOpen && (
         <Menu anchor={menuRef} onClose={() => setMenuOpen(false)} label="切换 Stage" width={300}>
           <div className={`ry-meta ${css.menuLabel}`}>

@@ -5,7 +5,7 @@ import type { LensSessionSummary } from "@/api/lensCommands";
 import type { ProjectCamera, ProjectCameraTracking, ProjectConfig } from "@/api/types";
 import { copyText } from "@/lib/clipboard";
 import { errText, toast } from "@/lib/toast";
-import { Activity, Button, Field, Fields, FieldsTitle, IconButton, Inspector, InspectorBody, InspectorHead, Note, Props, Seg, Select, Status, Switch, TextInput, ToolTabs, type ActivityItem } from "@/ui";
+import { Activity, Button, Field, Fields, FieldsTitle, IconButton, Inspector, InspectorBody, InspectorHead, InspectorLabel, Note, Props, Seg, Select, Status, Switch, TextInput, ToolTabs, type ActivityItem } from "@/ui";
 import {
   BACKENDS,
   baseName,
@@ -31,7 +31,7 @@ import {
 } from "../model/camera";
 import { composite, nodeScreens, resolveTopology, useOutputSession } from "../model/output";
 import { fullTime, shortTime } from "../model/rebuild";
-import css from "./led.module.css";
+import css from "./camera.module.css";
 
 type Save = (next: ProjectConfig) => Promise<unknown>;
 
@@ -138,7 +138,8 @@ function Prereqs({ cam, config, path, profile, screen }: { cam: ProjectCamera; c
   return (
     <>
       <Activity items={items} />
-      <h3 className={css.subHead}>本次采集</h3>
+      <div className={css.gap24} />
+      <InspectorLabel>本次采集</InspectorLabel>
       <Props
         items={[
           { label: "目的", value: "镜头内参" },
@@ -277,22 +278,22 @@ export function CameraSources({ cam, config, profile, profiles, save, live }: { 
           </>
         )}
       </Fields>
-      {cam.tracking && (
-        <>
-          <div className={css.gap12} />
-          <div className={css.btnRowTight}>
-            {track.task ? (
-              <Button icon="stop" onClick={() => void stopTracking()}>
-                停止监听
-              </Button>
-            ) : (
-              <Button icon="play" onClick={() => void startTracking(cam.tracking!.protocol, cam.tracking!.host ?? "0.0.0.0", cam.tracking!.port ?? 6301)}>
-                开始监听
-              </Button>
-            )}
-          </div>
-        </>
-      )}
+      <div className={css.gap12} />
+      <div className={css.btnRowTight}>
+        {cam.tracking &&
+          (track.task ? (
+            <Button icon="stop" onClick={() => void stopTracking()}>
+              停止监听
+            </Button>
+          ) : (
+            <Button icon="play" onClick={() => void startTracking(cam.tracking!.protocol, cam.tracking!.host ?? "0.0.0.0", cam.tracking!.port ?? 6301)}>
+              开始监听
+            </Button>
+          ))}
+        <Button disabled title="存为采集配置还没有接入">
+          存为采集配置…
+        </Button>
+      </div>
     </>
   );
 }
@@ -403,6 +404,7 @@ export function ResultInspector({ cam, session, config, width, onClose, save }: 
                 <div className={css.gap20} />
               </>
             )}
+            <InspectorLabel>属性</InspectorLabel>
             <Props
               items={[
                 { label: "现在采用", value: current ? <span className="ry-num">{`会话 ${current}${prevRms != null ? ` · RMS ${prevRms.toFixed(2)} px` : ""}`}</span> : "还没有" },
@@ -416,7 +418,7 @@ export function ResultInspector({ cam, session, config, width, onClose, save }: 
                 },
               ]}
             />
-            <h3 className={css.subHead}>带到别处用</h3>
+            <h3 className={`volo-fields__title ${css.secTitleShare}`}>带到别处用</h3>
             <div className={css.btnRowTight}>
               <Button icon="export" disabled title="OpenTrackIO 导出还没有接入">
                 导出 OpenTrackIO…

@@ -11,6 +11,7 @@ import { useNav } from "@/lib/nav";
 import { useToastStore } from "@/lib/toast";
 import { PAGES, findPage } from "./pages";
 import { Sidebar } from "./Sidebar";
+import { StatusBar } from "./StatusBar";
 import { WindowBar } from "./WindowBar";
 import { useShellStore } from "./shellStore";
 import css from "./AppShell.module.css";
@@ -107,7 +108,7 @@ export function AppShell() {
           <Suspense fallback={<main className="ry-main" />}><Page key={page} /></Suspense>
         </div>
         {/* 底部状态栏：Linear 实测 36 高，卡片在它上方结束。 */}
-        <div className="ry-statusbar" data-tauri-drag-region />
+        <StatusBar />
       </div>
       <div id={OVERLAY_ID} className={css.overlay}>
         {palette && <CommandPalette items={items} onClose={() => setPalette(false)} />}

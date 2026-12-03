@@ -3,38 +3,17 @@ import { useRef, useState } from "react";
 import { useNav } from "@/lib/nav";
 import { errText, toast } from "@/lib/toast";
 import { useRunInspection } from "@/features/cache";
-import { Activity, Button, Icon, IconButton, Inspector, InspectorBody, InspectorHead, Menu, MenuItem, Note, Props, Row, RowTwo, Status, ToolTabs } from "@/ui";
+import { Activity, Button, IconButton, InboxRow, Inspector, InspectorBody, InspectorHead, InspectorLabel, Menu, MenuItem, Note, Props, Status, ToolTabs } from "@/ui";
+import css from "./tasks.module.css";
 import { fullAt, shortAt } from "../model/tasks";
 import { useInboxStore, type DoneIssue, type Issue } from "../model/inbox";
 
 export function IssueRow({ issue, unread, selected, onSelect, onOpen }: { issue: Issue; unread: boolean; selected: boolean; onSelect: () => void; onOpen: () => void }) {
-  return (
-    <Row inbox unread={unread} selected={selected} onSelect={onSelect} onOpen={onOpen}>
-      <span role="gridcell" className="ry-avatar">
-        <Icon name={issue.icon} size="sm" />
-        <Status kind={issue.kind} label={issue.kindLabel} srOnly />
-      </span>
-      <RowTwo title={issue.title} sub={issue.sub} unread={unread} />
-      <span role="gridcell" className="ry-row__end">
-        {shortAt(issue.at)}
-      </span>
-    </Row>
-  );
+  return <InboxRow icon={issue.icon} status={{ kind: issue.kind, label: issue.kindLabel }} title={issue.title} sub={issue.sub} time={shortAt(issue.at)} unread={unread} selected={selected} onSelect={onSelect} onOpen={onOpen} />;
 }
 
 export function DoneRow({ item, selected, onSelect }: { item: DoneIssue; selected: boolean; onSelect: () => void }) {
-  return (
-    <Row inbox selected={selected} onSelect={onSelect}>
-      <span role="gridcell" className="ry-avatar">
-        <Icon name={item.icon} size="sm" />
-        <Status kind="success" label="已处理" srOnly />
-      </span>
-      <RowTwo title={item.title} sub={item.sub} />
-      <span role="gridcell" className="ry-row__end">
-        {shortAt(item.doneAt)}
-      </span>
-    </Row>
-  );
+  return <InboxRow icon={item.icon} status={{ kind: "success", label: "已处理" }} title={item.title} sub={item.sub} time={shortAt(item.doneAt)} selected={selected} onSelect={onSelect} />;
 }
 
 /** 跳到这一条对应的对象。 */
@@ -138,7 +117,8 @@ export function IssueInspector({ issue, width, onClose, variant = "inbox" }: { i
                 </div>
               </Note>
             )}
-            <Props style={variant === "inbox" ? { marginTop: 20 } : undefined} items={variant === "overview" ? [...props.slice(0, 1), { label: "说明", value: issue.note ?? issue.sub }, ...props.slice(1)] : props} />
+            {variant === "inbox" && <InspectorLabel>属性</InspectorLabel>}
+            <Props className={variant === "inbox" ? css.propsAfterLabel : undefined} items={variant === "overview" ? [...props.slice(0, 1), { label: "说明", value: issue.note ?? issue.sub }, ...props.slice(1)] : props} />
           </>
         )}
         {tab === "activity" &&

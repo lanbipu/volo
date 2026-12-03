@@ -7,7 +7,7 @@ import { isTauri } from "@/api/invoke";
 import type { ReconstructionRun, ScreenConfig } from "@/api/types";
 import { INSPECTOR_MAX, INSPECTOR_MIN, useInspector, useNav } from "@/lib/nav";
 import { errText, toast } from "@/lib/toast";
-import { Button, Chip, Crumbs, DisplayMenu, Empty, Group, Icon, IconButton, InspectorToggle, Seg, Sep, Spacer, Switch, Toolbar, Workspace } from "@/ui";
+import { Button, Chip, DisplayMenu, Empty, Group, Icon, IconButton, InspectorToggle, LocationBar, Seg, Sep, Spacer, Switch, Toolbar, ViewportHud, ViewportReadout, ViewportSep, Workspace } from "@/ui";
 import { alignmentFor, designBoxes, rebuiltBoxes, unionBox, type Built } from "../model/geometry";
 import { currentRun, ledKeys, useGeneratePattern, useLedStage, usePatternImage, usePatterns, useRuns, useSaveStage, useScreensUi, withScreen, type MeshVersion } from "../model/screens";
 import { CameraRig, frame, Viewport, type PickHit, type SceneEntry, type ViewportLabel } from "../viewport/Viewport";
@@ -140,19 +140,20 @@ export function ScreensPage() {
 
   const openRun = (run: ReconstructionRun) => openObject("rebuild", { id: `run:${run.id}`, label: `重建 #${run.id} ${run.screen_id}`, status: "success", statusLabel: "成功" });
 
-  const crumbs = <Crumbs icon="screens" current="屏幕" />;
   if (!stage || !config) {
     return (
-      <main className="ry-main">
-        <Toolbar loc label="位置与对象操作">
-          {crumbs}
-        </Toolbar>
-        {!loading && (
-          <Empty icon="stage" title="还没有打开 Stage">
-            在侧栏顶部的 Stage 切换器里打开一个 Stage 文件夹，屏幕就会出现在这里。
-          </Empty>
-        )}
-      </main>
+      <div className="ry-card__stack">
+        <LocationBar icon="screens" current="屏幕" />
+        <div className="ry-card__body">
+          <main className="ry-main">
+            {!loading && (
+              <Empty icon="stage" title="还没有打开 Stage">
+                在侧栏顶部的 Stage 切换器里打开一个 Stage 文件夹，屏幕就会出现在这里。
+              </Empty>
+            )}
+          </main>
+        </div>
+      </div>
     );
   }
 
@@ -162,136 +163,137 @@ export function ScreensPage() {
   const verLabel = sel && selBuilt ? (selBuilt.rebuilt && selRun ? `${ui.version === "overlay" ? "叠加 " : "重建 "}#${selRun.id}` : ui.version === "design" ? "设计" : "设计 · 还没有重建") : VERSIONS.find((v) => v.value === ui.version)?.label;
 
   return (
-    <Workspace
-      inspector={
-        sel &&
-        selScreen && (
-          <ScreenInspector
-            id={sel}
-            config={config}
-            screen={selScreen}
-            run={selRun}
-            cabinet={cab && cab.id === sel ? cab : null}
-            tab={ui.tab}
-            onTab={(tab) => ui.set({ tab })}
-            width={inspW}
-            onClose={() => setInsp(false)}
-            onDraft={(cfg) => setDraft({ id: sel, cfg })}
-            onCommit={commit}
-            saving={save.isPending}
-            patternOn={ui.pattern}
-            onPattern={(pattern) => ui.set({ pattern })}
-            pattern={pattern}
-            onGenerate={(scheme) => gen.mutateAsync({ screenId: sel, scheme, allIds: ids })}
-            generating={gen.isPending}
-            onOpenRun={openRun}
-          />
-        )
-      }
-      inspectorOpen={inspOpen && !!sel}
-      inspectorWidth={inspW}
-      onInspectorWidth={setInspW}
-      minWidth={INSPECTOR_MIN}
-      maxWidth={INSPECTOR_MAX}
-    >
-      <Toolbar loc label="位置与对象操作">
-        {crumbs}
-        <Spacer />
+    <div className="ry-card__stack">
+      <LocationBar icon="screens" current="屏幕">
         <Button icon="plus" onClick={() => setCreating(true)}>
           新建屏幕
         </Button>
         <Sep />
         <InspectorToggle open={inspOpen} onChange={setInsp} />
-      </Toolbar>
-
-      <Toolbar label="视图：屏幕、网格版本与显示">
-        <Group label="聚焦屏幕" fixed>
-          <Chip pressed={!sel} count={ids.length} onClick={() => select(null)}>
-            全部
-          </Chip>
-          {ids.map((id) => (
-            <Chip key={id} pressed={id === sel} onClick={() => select(id)}>
-              {id === sel && <Icon name="check" size="sm" className={css.chipIcon} />}
-              {id}
-            </Chip>
-          ))}
-        </Group>
-        <Spacer />
-        <Seg label="网格版本" options={VERSIONS} value={ui.version} onChange={(version) => ui.set({ version })} />
-        <DisplayMenu
-          rows={[
-            { label: "地面网格", control: <Switch label="地面网格" checked={ui.ground} onChange={(ground) => ui.set({ ground })} /> },
-            { label: "屏幕名称", control: <Switch label="屏幕名称" checked={showLabels} onChange={setShowLabels} /> },
-          ]}
-          onReset={() => {
-            ui.set({ ground: true, version: "rebuilt", ghost: false, isolate: false });
-            setShowLabels(true);
-          }}
-        />
-      </Toolbar>
-
-      {ids.length === 0 ? (
-        <Empty
-          icon="screens"
-          title="这个 Stage 还没有屏幕"
-          actions={
-            <Button variant="primary" icon="plus" onClick={() => setCreating(true)}>
-              新建屏幕
-            </Button>
+      </LocationBar>
+      <div className="ry-card__body">
+        <Workspace
+          inspector={
+            sel &&
+            selScreen && (
+              <ScreenInspector
+                id={sel}
+                config={config}
+                screen={selScreen}
+                run={selRun}
+                cabinet={cab && cab.id === sel ? cab : null}
+                tab={ui.tab}
+                onTab={(tab) => ui.set({ tab })}
+                width={inspW}
+                onClose={() => setInsp(false)}
+                onDraft={(cfg) => setDraft({ id: sel, cfg })}
+                onCommit={commit}
+                saving={save.isPending}
+                patternOn={ui.pattern}
+                onPattern={(pattern) => ui.set({ pattern })}
+                pattern={pattern}
+                onGenerate={(scheme) => gen.mutateAsync({ screenId: sel, scheme, allIds: ids })}
+                generating={gen.isPending}
+                onOpenRun={openRun}
+              />
+            )
           }
+          inspectorOpen={inspOpen && !!sel}
+          inspectorWidth={inspW}
+          onInspectorWidth={setInspW}
+          minWidth={INSPECTOR_MIN}
+          maxWidth={INSPECTOR_MAX}
         >
-          新建一块屏幕，填上箱体规格和排布，再在视口里摆位置。
-        </Empty>
-      ) : (
-        <Viewport rig={rig} entries={entries} ground={ui.ground} labels={labels} label={`三维视口：${ids.length} 块屏幕${sel ? `，${sel} 被选中` : ""}`} onPick={onPick} hover={ui.pick === "cabinet"}>
-          <div className="volo-viewport__hud" data-at="tl" role="toolbar" aria-label="选择模式">
-            <Seg
-              label="选择模式"
-              options={[
-                { value: "screen", label: "屏幕" },
-                { value: "cabinet", label: "箱体" },
+          <Toolbar label="视图：屏幕、网格版本与显示">
+            <Group label="聚焦屏幕" fixed>
+              <Chip pressed={!sel} count={ids.length} onClick={() => select(null)}>
+                全部
+              </Chip>
+              {ids.map((id) => (
+                <Chip key={id} pressed={id === sel} onClick={() => select(id)}>
+                  {id === sel && <Icon name="check" size="sm" className={css.chipIcon} />}
+                  {id}
+                </Chip>
+              ))}
+            </Group>
+            <Spacer />
+            <Seg label="网格版本" options={VERSIONS} value={ui.version} onChange={(version) => ui.set({ version })} />
+            <DisplayMenu
+              rows={[
+                { label: "地面网格", control: <Switch label="地面网格" checked={ui.ground} onChange={(ground) => ui.set({ ground })} /> },
+                { label: "屏幕名称", control: <Switch label="屏幕名称" checked={showLabels} onChange={setShowLabels} /> },
               ]}
-              value={ui.pick}
-              onChange={(pick) => {
-                setCab(null);
-                ui.set({ pick });
+              onReset={() => {
+                ui.set({ ground: true, version: "rebuilt", ghost: false, isolate: false });
+                setShowLabels(true);
               }}
             />
-          </div>
-          <div className="volo-viewport__hud volo-viewport__hud--col" data-at="tr" role="toolbar" aria-label="视角与显示">
-            <IconButton icon="fit" label="框住全部" onClick={() => frame(rig, allBox)} />
-            <IconButton icon="focus" label="聚焦所选" disabled={!selBox} onClick={() => frame(rig, selBox)} />
-            <span className="volo-viewport__sep" />
-            <IconButton icon="layers" label="叠加设计网格" pressed={ui.ghost || ui.version === "overlay"} disabled={ui.version !== "rebuilt"} onClick={() => ui.set({ ghost: !ui.ghost })} />
-            <IconButton icon="eye" label="隐藏未选中的屏幕" pressed={ui.isolate} disabled={!sel} onClick={() => ui.set({ isolate: !ui.isolate })} />
-          </div>
-          <div className="volo-viewport__readout" data-at="bl">
-            <span>{sel ?? `全部 ${ids.length} 块屏幕`}</span>
-            {selScreen && (
-              <span>
-                {selScreen.cabinet_count[0]} × {selScreen.cabinet_count[1]} 箱体
-              </span>
-            )}
-            {cab && cab.id === sel && <span>{`C${cab.c + 1} R${cab.r + 1}`}</span>}
-            {verLabel && <span>{verLabel}</span>}
-            <span>单位 mm</span>
-          </div>
-        </Viewport>
-      )}
+          </Toolbar>
 
-      {creating && (
-        <ScreenNewDialog
-          config={config}
-          from={sel}
-          onClose={() => setCreating(false)}
-          save={(next) => save.mutateAsync(next)}
-          onCreated={(id) => {
-            setCreating(false);
-            rig.release();
-            select(id);
-          }}
-        />
-      )}
-    </Workspace>
+          {ids.length === 0 ? (
+            <Empty
+              icon="screens"
+              title="这个 Stage 还没有屏幕"
+              actions={
+                <Button variant="primary" icon="plus" onClick={() => setCreating(true)}>
+                  新建屏幕
+                </Button>
+              }
+            >
+              新建一块屏幕，填上箱体规格和排布，再在视口里摆位置。
+            </Empty>
+          ) : (
+            <Viewport rig={rig} entries={entries} ground={ui.ground} labels={labels} label={`三维视口：${ids.length} 块屏幕${sel ? `，${sel} 被选中` : ""}`} onPick={onPick} hover={ui.pick === "cabinet"}>
+              <ViewportHud at="tl" label="选择模式">
+                <Seg
+                  label="选择模式"
+                  options={[
+                    { value: "screen", label: "屏幕" },
+                    { value: "cabinet", label: "箱体" },
+                  ]}
+                  value={ui.pick}
+                  onChange={(pick) => {
+                    setCab(null);
+                    ui.set({ pick });
+                  }}
+                />
+              </ViewportHud>
+              <ViewportHud at="tr" label="视角与显示" col>
+                <IconButton icon="fit" label="框住全部" onClick={() => frame(rig, allBox)} />
+                <IconButton icon="focus" label="聚焦所选" disabled={!selBox} onClick={() => frame(rig, selBox)} />
+                <ViewportSep />
+                <IconButton icon="layers" label="叠加设计网格" pressed={ui.ghost || ui.version === "overlay"} disabled={ui.version !== "rebuilt"} onClick={() => ui.set({ ghost: !ui.ghost })} />
+                <IconButton icon="eye" label="隐藏未选中的屏幕" pressed={ui.isolate} disabled={!sel} onClick={() => ui.set({ isolate: !ui.isolate })} />
+              </ViewportHud>
+              <ViewportReadout>
+                <span>{sel ?? `全部 ${ids.length} 块屏幕`}</span>
+                {selScreen && (
+                  <span>
+                    {selScreen.cabinet_count[0]} × {selScreen.cabinet_count[1]} 箱体
+                  </span>
+                )}
+                {cab && cab.id === sel && <span>{`C${cab.c + 1} R${cab.r + 1}`}</span>}
+                {verLabel && <span>{verLabel}</span>}
+                <span>单位 mm</span>
+              </ViewportReadout>
+            </Viewport>
+          )}
+
+          {creating && (
+            <ScreenNewDialog
+              config={config}
+              from={sel}
+              onClose={() => setCreating(false)}
+              save={(next) => save.mutateAsync(next)}
+              onCreated={(id) => {
+                setCreating(false);
+                rig.release();
+                select(id);
+              }}
+            />
+          )}
+        </Workspace>
+      </div>
+    </div>
   );
 }

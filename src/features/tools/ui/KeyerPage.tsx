@@ -13,9 +13,11 @@ import {
   Fields,
   FieldsTitle,
   IconButton,
+  Icon,
   Inspector,
   InspectorBody,
   InspectorHead,
+  InspectorLabel,
   InspectorToggle,
   Meta,
   Note,
@@ -342,7 +344,7 @@ function KeyerViewer({ videoRef, onReady, onOpen }: { videoRef: React.RefObject<
 
   const failed = probe && !probe.ok ? probe.reason : null;
   return (
-    <div className={`volo-viewport ${css.keyView}`}>
+    <div className="volo-viewport">
       <div ref={boxRef} className={css.keyArea}>
         <div className={css.keyFrame} style={{ width: fit.width, height: fit.height }} hidden={!k.source}>
           <canvas ref={canvasRef} width={1280} height={720} className={`${css.keyCanvas} ${k.sampling ? css.keyCanvasPick : ""}`} onClick={onCanvas} />
@@ -375,7 +377,7 @@ function KeyerViewer({ videoRef, onReady, onOpen }: { videoRef: React.RefObject<
       </div>
       <div className="volo-viewport__hud volo-viewport__hud--col" data-at="tr" role="toolbar" aria-label="视角">
         <IconButton icon="fit" label={cover ? "适应窗口" : "铺满窗口"} pressed={cover} onClick={() => setCover((c) => !c)} />
-        <IconButton icon="focus" label="在画面上取样幕布色" pressed={k.sampling} disabled={!k.source} onClick={() => useKeyer.setState({ sampling: !k.sampling })} />
+        <IconButton icon="eye" label="在画面上取样幕布色" pressed={k.sampling} disabled={!k.source} onClick={() => useKeyer.setState({ sampling: !k.sampling })} />
       </div>
       {k.source && (
         <div className="volo-viewport__readout" data-at="bl">
@@ -484,7 +486,7 @@ function KeyerInspector({ width, onClose, ready, onLoadPlate }: { width: number;
         title={k.source?.name ?? "还没有素材"}
         actions={
           <>
-            <Button icon="focus" disabled={!ready || !k.source} onClick={() => void autoKey()}>
+            <Button icon="play" disabled={!ready || !k.source} onClick={() => void autoKey()}>
               自动键控
             </Button>
             <Button variant="ghost" icon="refresh" onClick={resetDefaults}>
@@ -507,6 +509,7 @@ function KeyerInspector({ width, onClose, ready, onLoadPlate }: { width: number;
             >
               <i aria-hidden="true" className={css.swatch} style={{ background: keyColorCss(p.keyColor) }} />
               <span className="volo-input__value ry-mono">{k.sampling ? "在画面上点一下…" : rgb.join(" · ")}</span>
+              <Icon name="eye" size="sm" />
             </button>
           </Field>
           <Field label="干净背景" inline hint="没有人物的幕布画面。有它，阴影和不均匀的布光才抠得干净。">
@@ -546,6 +549,7 @@ function KeyerInspector({ width, onClose, ready, onLoadPlate }: { width: number;
           <SwitchRow title="显示透明棋盘格" desc="引擎的结果视图固定带棋盘格。" checked disabled onChange={() => {}} />
         </Fields>
         <div className={css.gap20} />
+        <InspectorLabel>属性</InspectorLabel>
         <Props
           items={[
             { label: "素材", value: k.source ? <span className="ry-mono">{k.source.name}</span> : null },

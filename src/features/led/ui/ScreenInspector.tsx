@@ -4,7 +4,7 @@ import { useState, type InputHTMLAttributes, type KeyboardEvent } from "react";
 import type { GeneratePatternResult, ProjectConfig, ReconstructionRun, ScreenConfig, ShapePriorConfig } from "@/api/types";
 import { copyText } from "@/lib/clipboard";
 import { errText, toast } from "@/lib/toast";
-import { Button, Empty, Field, Fields, IconButton, Inspector, InspectorBody, InspectorHead, Note, Props, Seg, Select, Status, Switch, ToolTabs, type SelectOption } from "@/ui";
+import { Button, Empty, Field, Fields, IconButton, Inspector, InspectorBody, InspectorHead, InspectorLabel, Note, Props, Seg, Select, Status, Switch, ToolTabs, type SelectOption } from "@/ui";
 import { alignmentFor, SHAPE_LABEL, screenSize } from "../model/geometry";
 import { defaultShape, playPatternLocal, runSource, stopPatternLocal, usePatternImage, type PatternScheme, type ScreenTab } from "../model/screens";
 import css from "./led.module.css";
@@ -81,7 +81,12 @@ export function ScreenInspector(p: ScreenInspectorProps) {
         {p.tab === "params" && <ParamsTab {...p} />}
         {p.tab === "transform" && <TransformTab {...p} />}
         {p.tab === "pattern" && <PatternTab {...p} />}
-        {p.tab !== "pattern" && <ScreenProps {...p} />}
+        {p.tab !== "pattern" && (
+          <>
+            <InspectorLabel>属性</InspectorLabel>
+            <ScreenProps {...p} />
+          </>
+        )}
         {p.saving && <p className={css.saving}>正在保存…</p>}
       </InspectorBody>
     </Inspector>
@@ -235,7 +240,7 @@ function TransformTab({ id, config, screen, onDraft, onCommit }: ScreenInspector
         </Field>
       </Fields>
       <Props
-        style={{ marginTop: 24 }}
+        className={css.propsAfterLabel}
         items={[
           { label: "舞台对齐", value: group ? `已对齐${group.screens.length > 1 ? ` · 与 ${group.screens.filter((x) => x !== id).join("、")} 同组` : ""}` : "还没有对齐" },
           { label: "原点", value: s.origin_aligned ? "已移到舞台原点" : null },
@@ -314,7 +319,7 @@ function ScreenProps({ id, config, screen, run, cabinet }: ScreenInspectorProps)
   const nodes = (screen.output_topology?.nodes?.length ? screen.output_topology.nodes : Object.keys(config.screens).length === 1 ? config.output_topology?.nodes : null) ?? [];
   return (
     <Props
-      style={{ marginTop: 24 }}
+      className={css.propsAfterLabel}
       items={[
         { label: "分辨率", value: size.res ? <span className="ry-mono">{`${size.res[0]} × ${size.res[1]} px`}</span> : null },
         {

@@ -9,7 +9,7 @@ import { Button, Check, Dialog, DialogBody, Field, Fields, Seg, Select, Status, 
 import { composite, nodeScreens, resolveTopology, useOutputSession } from "../model/output";
 import { useTotalStationRebuild } from "../model/rebuild";
 import { currentRun, useRunReport } from "../model/screens";
-import css from "./led.module.css";
+import css from "./rebuild.module.css";
 
 type Method = "visual" | "sl" | "ts";
 
@@ -85,7 +85,7 @@ export function RebuildNewDialog({ config, path, runs, initialScreen, onClose }:
   return (
     <Dialog
       title="新建重建"
-      width={560}
+      width={750}
       onClose={onClose}
       actions={
         <>
@@ -110,7 +110,7 @@ export function RebuildNewDialog({ config, path, runs, initialScreen, onClose }:
           <div role="radiogroup" aria-label="怎么量" className={css.radioList}>
             {METHODS.map((m) => (
               <Check key={m.value} radio top name="rb-method" checked={method === m.value} disabled={m.value === "fusion"} onChange={() => m.value !== "fusion" && setMethod(m.value)}>
-                {m.label}
+                {m.value === "fusion" ? `融合 · ${screen}还不能用` : m.label}
                 <small className={css.radioDesc}>{m.desc}</small>
               </Check>
             ))}

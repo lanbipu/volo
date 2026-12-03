@@ -11,19 +11,6 @@
   white-space: nowrap;
 }
 
-.legend .keySelected {
-  border-color: var(--text-primary);
-  background: var(--surface-selected);
-}
-
-.legend .keyDetected {
-  background: var(--surface-hover);
-}
-
-.legend .keyMissing {
-  border-style: dashed;
-}
-
 .tagCurrent {
   flex: none;
   color: var(--text-primary);

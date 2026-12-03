@@ -1,0 +1,138 @@
+/* 工程页（列表 / 卡片 / 详情 / 扫描对话框）的结构补丁，对应 Doop 帧里的内联 style。只用 token。 */
+.contents {
+  display: contents;
+}
+
+.inspEmpty {
+  display: flex;
+  flex-direction: column;
+}
+
+.sec {
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.idPrimary {
+  color: var(--text-primary);
+}
+
+.pathInTitle {
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+
+/* 卡片视图滚动容器 */
+.scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* 详情页头部：标题区 + 页签行不随表格伸缩 */
+.detailTop {
+  flex: none;
+  padding-bottom: 8px;
+  gap: 12px;
+}
+
+/* 详情页的非表格内容区（活动） */
+.pane {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px var(--ry-pad) 32px;
+  color: var(--text-secondary);
+  font: 400 13px/20px var(--font-sans);
+}
+
+/* Inspector：截图 + 机器清单 */
+.thumbBox {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+
+.thumbHint {
+  margin: 6px 0 12px;
+}
+
+.sectionTitle {
+  margin: 20px 0 10px;
+}
+
+.copyList {
+  list-style: none;
+  margin: 0 0 20px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.copyItem {
+  display: grid;
+  grid-template-columns: 16px 76px minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+}
+
+.hostText {
+  min-width: 0;
+}
+
+.copyPath {
+  display: block;
+  overflow-wrap: anywhere;
+  color: var(--text-secondary);
+}
+
+.hostNote {
+  white-space: normal;
+}
+
+/* 扫描工程对话框 */
+.dialogFields {
+  margin-top: 16px;
+}
+
+.checkCol {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.rootList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.rootItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 4px 0 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+
+.rootPath {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-primary);
+}
+
+.netRow {
+  display: flex;
+  gap: 8px;
+}
+
+.mt6 {
+  margin-top: 6px;
+}

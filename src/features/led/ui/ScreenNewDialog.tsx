@@ -64,7 +64,7 @@ export function ScreenNewDialog({ config, from, onClose, onCreated, save }: {
   return (
     <Dialog
       title="新建屏幕"
-      width={480}
+      width={750}
       onClose={onClose}
       actions={
         <>

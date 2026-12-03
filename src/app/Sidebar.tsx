@@ -39,6 +39,8 @@ function GroupHead({ id, label }: { id: string; label: string }) {
 }
 
 export function Sidebar({ onSearch }: { onSearch: () => void }) {
+  const page = useNav((s) => s.page);
+  const go = useNav((s) => s.go);
   const toggleSide = useShellStore((s) => s.toggleSide);
   const collapsed = useShellStore((s) => s.collapsed);
   const { stage } = useCurrentStage();
@@ -67,8 +69,12 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
           <i />
           <i />
         </span>
-        <span className="ry-toolbar__spacer" data-tauri-drag-region />
-        <IconButton icon="sidebar" label="收起导航" pressed onClick={toggleSide} />
+        <IconButton tone="nav" icon="sidebar" label="收起导航" pressed onClick={toggleSide} />
+        <span className="ry-sidebar__gap" data-tauri-drag-region />
+        {/* 最近访问 / 后退 / 前进：设计里有，现有导航没有历史栈，先渲染成无行为的 disabled 装饰件。 */}
+        <IconButton tone="nav" icon="clock" label="最近访问" disabled data-decor="" />
+        <IconButton tone="nav" icon="chevron-left" label="后退" disabled data-decor="" />
+        <IconButton tone="nav" icon="chevron-right" label="前进" disabled />
       </div>
       <StageSwitcher onSearch={onSearch} />
 
@@ -90,9 +96,12 @@ export function Sidebar({ onSearch }: { onSearch: () => void }) {
       {!collapsed.tools && of("tools").map((p) => <NavItem key={p.id} def={p} />)}
 
       <div className="ry-sidebar__grow" />
-      {of("bottom").map((p) => (
-        <NavItem key={p.id} def={p} count={counts[p.id]} box={p.id === "inbox"} sr={p.id === "inbox" ? "项待处理" : undefined} />
-      ))}
+      {/* 底部「设置与凭据」：画布里是 ry-sidebar__foot 里的一个 nav 图标按钮，不是整行 NavItem。 */}
+      <div className="ry-sidebar__foot">
+        {of("bottom").map((p) => (
+          <IconButton key={p.id} tone="nav" icon={p.icon} label={p.label} aria-current={page === p.id ? "page" : undefined} onClick={() => go(p.id)} />
+        ))}
+      </div>
     </nav>
   );
 }

@@ -20,6 +20,7 @@ import {
   Inspector,
   InspectorBody,
   InspectorHead,
+  InspectorLabel,
   InspectorToggle,
   Meter,
   Note,
@@ -210,7 +211,7 @@ export function SpatialPage() {
             ))}
             {failed.length > 0 && <GroupRow kind="failed" label="失败" count={failed.length} />}
             {failed.map((j) => (
-              <Row key={j.key} cols={COLS} unread>
+              <Row key={j.key} cols={COLS}>
                 <Status kind="failed" label="失败" srOnly />
                 <span className="ry-row__id">#{j.no}</span>
                 <RowTitle>{j.text}</RowTitle>
@@ -350,6 +351,7 @@ function RunInspector({ stagePath, run, adopted, width, onClose, onVerify }: { s
               <Meter label="画面覆盖" value={cov != null ? Math.round(cov * 100) : 0} max={100} text={cov != null ? `${Math.round(cov * 100)}%` : "—"} tone={cov == null ? "default" : cov >= 0.6 ? "success" : "attention"} />
               <Meter label="旋转范围" value={0} max={100} text="—" />
             </div>
+            <InspectorLabel>属性</InspectorLabel>
             <Props
               items={[
                 {
@@ -365,6 +367,7 @@ function RunInspector({ stagePath, run, adopted, width, onClose, onVerify }: { s
                 { label: "会话", value: ws.session ? <span className="ry-mono">{baseName(dirOf(ws.session))}</span> : null },
                 { label: "真值", value: res?.inputs?.screen_definition ? <span className="ry-mono">{baseName(res.inputs.screen_definition)}</span> : null },
                 { label: "完成于", value: run.timestamp ? <span className="ry-num">{fullTime(run.timestamp)}</span> : null },
+                { label: "命令", value: <span className="ry-mono">voloctl ar spatial solve</span> },
               ]}
             />
             {detail.isError && <p className={css.errText}>{`读不了这次求解的报告：${errText(detail.error)}`}</p>}

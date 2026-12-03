@@ -42,6 +42,10 @@
   object-fit: contain;
 }
 
+.propsAfterLabel {
+  margin-top: var(--space-6);
+}
+
 .chipIcon {
   margin-right: -2px;
 }
@@ -142,6 +146,10 @@
   flex: none;
   height: 400px;
   margin-bottom: 0;
+}
+
+.metaGap {
+  margin-left: var(--space-2);
 }
 
 .gap12 {

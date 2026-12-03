@@ -71,7 +71,7 @@ export function StageNewDialog({ recentPath, onClose }: { recentPath: string | n
   return (
     <Dialog
       title="新建 Stage"
-      width={480}
+      width={750}
       onClose={onClose}
       actions={
         <>

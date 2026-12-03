@@ -1,0 +1,38 @@
+/* 重建页样式（设计：Doop 帧「重建 · 运行队列」「新建重建」）。只取 token。 */
+
+.tagCurrent {
+  flex: none;
+  color: var(--text-primary);
+}
+
+.pushLeft {
+  margin-right: auto;
+}
+
+.radioList {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.radioDesc {
+  display: block;
+  font: 400 12px/16px var(--font-sans);
+  color: var(--text-tertiary);
+}
+
+.prereqs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.prereqs > li {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: var(--space-2);
+  align-items: start;
+}
