@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // 由 src/ui/tokens.json（Runyard design system 的 tokens.json 拷贝）生成 src/ui/tokens.css。
-// 输出与 DS artifact「06-css-variables.md」里的 CSS 逐字节一致（scripts/gen-tokens.test.mjs 校验）。
+// 值与 Doop 画布「Volo UI 重设计（LAN-36）」的 token 保持同步（2026-12-03 按 Linear 实测校准）；scripts/gen-tokens.test.mjs 校验输出与基线一致。
 // 用法：node scripts/gen-tokens.mjs            写入 src/ui/tokens.css
 //       node scripts/gen-tokens.mjs --check    只比对，不一致则退出码 1（CI / 提交前用）
 import { readFileSync, writeFileSync } from "node:fs";
@@ -37,7 +37,7 @@ const POSTAMBLE = `/* font choice */
 /** 主题相关的族（值是 {themeId: value}） */
 const THEMED = ["color", "shadow"];
 /** 主题无关的族，按 DS 输出顺序 */
-const STATIC = ["spacing", "radius", "density", "layout", "icon"];
+const STATIC = ["spacing", "radius", "density", "layout", "icon", "fontSize"];
 
 export function generate(tokens) {
   const themes = tokens.color.themes.map((t) => t.id);

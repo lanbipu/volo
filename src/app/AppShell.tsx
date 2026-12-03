@@ -106,6 +106,8 @@ export function AppShell() {
         <div className="ry-card">
           <Suspense fallback={<main className="ry-main" />}><Page key={page} /></Suspense>
         </div>
+        {/* 底部状态栏：Linear 实测 36 高，卡片在它上方结束。 */}
+        <div className="ry-statusbar" data-tauri-drag-region />
       </div>
       <div id={OVERLAY_ID} className={css.overlay}>
         {palette && <CommandPalette items={items} onClose={() => setPalette(false)} />}

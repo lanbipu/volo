@@ -38,6 +38,7 @@ export function WindowBar({ onOpenPalette }: { onOpenPalette: () => void }) {
       <div className="ry-tabs" role="tablist" aria-label="已打开的对象">
         <button type="button" className="ry-tab ry-tab--pinned" role="tab" aria-selected={active == null} aria-label={def.label} data-tip={def.label} onClick={() => showList(page)}>
           <Icon name={def.icon} size="sm" />
+          <span className="ry-tab__label">{def.label}</span>
         </button>
         {tabs.map((t) => (
           <button key={t.id} type="button" className="ry-tab ry-tab--object" role="tab" aria-selected={active === t.id} onClick={() => openObject(page, t)}>

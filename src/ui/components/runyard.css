@@ -320,3 +320,61 @@
 .ry-steps { list-style: none; margin: 0; padding: 0; overflow: auto; }
 .ry-steps li { display: grid; grid-template-columns: 104px 1fr 72px; gap: var(--space-3); align-items: center; height: var(--ry-row); padding: 0 var(--space-2); border-radius: var(--radius-md); }
 .ry-steps li:hover { background: var(--surface-hover); }
+
+/* ── Linear 校准（2026-12-03）──────────────────────────────────────────────
+   与 Doop 画布「Volo UI 重设计（LAN-36）」的骨架组件一致：AppShell / Sidebar / NavItem / NavGroup / ObjectTab，
+   以及画布 Surface 里的 Linear 校准层。数值按 Linear 官方 App 物理像素实测（画布验收帧 eauPms85E1）。 */
+/* 侧栏：宽 244，导航项 x=12、220×28、行距 29、圆角 8 */
+.ry-sidebar { width: var(--sidebar-width); padding: 0 12px; }
+.ry-sidebar__top { gap: var(--space-1); padding: 0 0 0 6px; color: var(--text-nav); }
+.ry-sidebar__ws { gap: 6px; height: var(--header-height); padding: 0 0 0 4px; margin-bottom: 9px; }
+.ry-sidebar__ws b { font-weight: 500; }
+.ry-sidebar__mark { width: 20px; height: 20px; margin-right: 0; border-radius: var(--radius-sm); }
+.ry-navitem { gap: 6px; margin-bottom: 1px; padding: 0 6px; border-radius: var(--radius-md); color: var(--text-nav); font: 500 13px/16px var(--font-sans); }
+.ry-navitem .ry-icon { width: var(--icon-md); height: var(--icon-md); color: var(--text-nav); }
+.ry-navitem__count { font: 400 12px/16px var(--font-sans); color: var(--text-nav); }
+.ry-navitem:hover, .ry-navitem.is-hover { color: var(--text-primary); }
+.ry-navitem[aria-current="page"], .ry-navitem.is-selected { color: var(--text-emphasis); }
+.ry-navitem[aria-current="page"] .ry-icon, .ry-navitem.is-selected .ry-icon { color: var(--text-emphasis); }
+.ry-navgroup { gap: 6px; height: 28px; margin: 17px 0 1px 5px; padding: 0 4px; color: var(--text-nav); }
+.ry-navgroup:hover { color: var(--text-primary); }
+/* 顶栏：42 高；对象标签每个 220×26、圆角 8，从 x=244 起与卡片左描边对齐 */
+.ry-windowbar { gap: 4px; padding: 0 var(--space-3) 0 0; }
+.ry-windowbar .ry-tabs { gap: 4px; }
+.ry-windowbar .ry-tab { gap: 6px; width: var(--tab-width); height: 26px; min-width: 68px; max-width: var(--tab-width); padding: 0 10px; border-radius: var(--radius-tab); background: transparent; color: var(--text-nav); font: 400 13px/18px var(--font-sans); flex: 0 1 var(--tab-width); }
+.ry-windowbar .ry-tab--pinned { justify-content: flex-start; min-width: var(--tab-width); flex: none; }
+.ry-windowbar .ry-tab__label { flex: 1; text-align: left; }
+.ry-windowbar .ry-tab:hover { background: var(--sidebar-hover); color: var(--text-primary); }
+.ry-windowbar .ry-tab[aria-selected="true"] { background: var(--tab-bar); color: var(--text-emphasis); font-weight: 500; box-shadow: 0 1px 1px var(--shadow-control); }
+.ry-windowbar .ry-tab--pinned[aria-selected="true"] .ry-icon { color: var(--accent-text); }
+/* 内容卡片：右留白 8、底部让出 36 的状态栏；0.5px 发丝描边，右下贴边暗线 + 柔和投影 */
+.ry-card { margin: 0 var(--content-inset) 0 0; border-width: 0.5px; box-shadow: 1px 1px 2px -0.5px var(--card-shadow-edge), 1px 2px 4px -1px var(--card-shadow-drop); }
+.ry-statusbar { display: flex; align-items: center; gap: 16px; height: var(--statusbar-height); padding: 0 10px 0 var(--space-2); color: var(--text-nav); font: 500 12px/16px var(--font-sans); font-variant-numeric: tabular-nums; white-space: nowrap; flex: none; }
+.ry-statusbar .ry-iconbtn { width: 28px; height: 28px; color: var(--text-nav); }
+/* 位置栏 / 视图栏 */
+.ry-toolbar--loc { padding: 0 var(--space-3) 0 19px; }
+.ry-toolbar--loc::after { background: var(--divider); }
+.ry-crumbs > .ry-icon:first-child { width: var(--icon-sm); height: var(--icon-sm); }
+.ry-main > .ry-toolbar { height: var(--ry-bar); padding: 0 12px 0 11px; gap: 6px; }
+.ry-main > .ry-toolbar .ry-toolbar__group { gap: 13px; }
+.ry-main > .ry-toolbar > .ry-iconbtn { width: 28px; height: 29px; border-radius: 7px; background: var(--surface-raised); box-shadow: inset 0 0 0 1px var(--border-control), 0 1px 1px var(--shadow-control); }
+.ry-chip { height: 28px; padding: 0 7px; border: 1px solid var(--border); background: var(--surface-raised); box-shadow: 0 1px 1px var(--shadow-control); color: var(--text-tertiary); }
+.ry-chip[aria-pressed="true"] { background: var(--tab-selected); color: var(--text-emphasis); border-color: var(--border); }
+.ry-tabs--tool { gap: 13px; }
+.ry-tabs--tool .ry-tab { padding: 0 7px; box-shadow: 0 1px 1px var(--shadow-control); }
+/* 列表：行距 44、行外边距 8、内边距 12；分组头 36 */
+.ry-row { margin: 0 8px; padding: 0 12px; border-radius: 6px; }
+.ry-group { height: 36px; margin: 0 8px 2px; padding: 0 12px; border-radius: 6px; }
+.ry-detail { padding: 0 50px var(--space-6) 50px; }
+/* 弹层：命令面板 720 / 圆角 12 / 选项 42；对话框圆角 20；菜单与 Tooltip */
+.ry-palette { width: 720px; border-color: var(--border-overlay); border-radius: var(--radius-overlay); background: var(--surface-overlay); }
+.ry-palette__input { border-bottom-color: var(--border-overlay); }
+.ry-palette__foot { border-top-color: var(--border-overlay); }
+.ry-palette__opt { height: 42px; }
+.ry-palette__opt.is-selected, .ry-palette__opt[aria-selected="true"] { background: var(--overlay-selected); }
+.ry-menu { border-color: var(--border-overlay); border-radius: var(--radius-overlay); background: var(--surface-overlay); }
+.ry-menu__item.is-hover { background: var(--overlay-selected); }
+.ry-menu__sep { background: var(--border-overlay); }
+.ry-dialog { border-color: var(--border-dialog); border-radius: var(--radius-dialog); background: var(--surface-dialog); }
+.ry-tooltip { height: 28px; padding: 0 10px; border: 1px solid var(--border-overlay); border-radius: 8px; background: var(--tooltip-bg); color: var(--tooltip-text); }
+.ry-scrim { background: var(--scrim); }
