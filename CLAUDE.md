@@ -1,16 +1,17 @@
 # CLAUDE.md
 
-Volo —— LanX 出品的虚拟制作桌面工具（**Tauri 2 + React**，UI 按 Claude Design 原型 1:1 自定义 CSS 移植）。本仓是单一 monorepo，设计文档与代码同仓。
+Volo —— LanX 出品的虚拟制作桌面工具（**Tauri 2 + React**，UI 按 Doop 设计稿 1:1 自定义 CSS 移植）。本仓是单一 monorepo，设计文档与代码同仓。
 
 
 
-## 设计系统：Claude Design 1:1 自定义实现
+## 设计系统：Doop 设计 + 1:1 自定义实现
 
-- **UI 流程**：先在 Claude Design（claude.ai/design，底层基于 RS 的 design system）设计 / 迭代 → handoff（HTML/JSX 原型 + 它自带的 design token CSS），本仓照确认后的设计稿用**全自定义 CSS 1:1 移植**实现，不接 `@react-spectrum/s2` 组件库。
+- **UI 流程**（2026-12-03 起）：在 Claude Code 里通过 **Doop MCP**（`mcp__doop__*`）在 Doop 画布上设计 / 迭代 → 设计稿确认后，本仓用**全自定义 CSS 1:1 移植**实现，不接 `@react-spectrum/s2` 组件库。不再使用 Claude Design。
+- **Doop 画布**：「Volo UI 重设计（LAN-36）」，id `_5-lWEzBEx`（本机 Doop 服务，`/c/_5-lWEzBEx`）。动手前先 `get_guide("doop-instructions")` + `get_canvas`，读画布规则 doc `volo-runyard`；屏幕一律用画布组件（`<doop-use>`）拼，缺的可复用件先建组件再用，值只取画布 token。旧 Claude Design 画布 https://claude.ai/artifact/YRCjkya2Hn3Mu2K4KsoygV 的全部页面已于 2026-12-03 迁入 Doop（暗色为主，概览另有亮色版），按 Linear 校准的明暗 token 还原；每页结构固定为 `Surface` + `AppShell`（nav/tabs/card/status 插槽）+ `Sidebar`/`ObjectTab` 实例，旧画布不再作为依据。原型起点「概览 · Stage 就绪」，播放地址 `/c/_5-lWEzBEx/proto`。
 - **全部模块都走这条路**，不只 Cache 页——Cache 页是这套做法最早落地的范例，不是例外。RS2 只作**视觉参考**（间距/字阶/状态色这类设计直觉可以借鉴），代码里不实际引入其组件；需要参考时查 repo 自带 **S2 MCP server**：`../../person/design/react-spectrum/packages/dev/mcp/s2`。
-- 暗 / 亮双主题走 Claude Design 原型自带的 `data-theme` attribute + CSS 变量机制（不是 RS2 的 `colorScheme` Provider）；中文 fallback 思源黑体；状态三通道（色 + 图标 + 文字）。
-- **新 UI 的 design system 基准**：Claude artifact「Linear」https://claude.ai/artifact/E8kZ3vwPMmDc9EjiSa3Kuh （内部名 Runyard，`ry-` 类前缀，`data-theme` + `data-ry-density`）。仓库里 `src/ui/tokens.json` 是它的拷贝，`pnpm tokens` 生成 `src/ui/tokens.css`（不手改）。
-- **「1:1」= 渲染结果与设计稿一致**，不是照搬原型源码；原型 JSX 拆成 `ui/` 组件 + 页面组件 + 本页 `*.module.css` 后移植。
+- 暗 / 亮双主题：代码里走 `data-theme` attribute + CSS 变量机制（不是 RS2 的 `colorScheme` Provider），Doop 里对应 token 主题（默认暗色，`<html data-doop-theme="light">` 为浅色）；中文 fallback 思源黑体；状态三通道（色 + 图标 + 文字）。
+- **design system 基准**：Runyard（`ry-` 类前缀，`data-theme` + `data-ry-density`），源自 Claude artifact「Linear」https://claude.ai/artifact/E8kZ3vwPMmDc9EjiSa3Kuh 。仓库里 `src/ui/tokens.json` 是它的拷贝，`pnpm tokens` 生成 `src/ui/tokens.css`（不手改）。Doop 画布的 token 名与 `src/ui/tokens.css` 完全一致（不加 `--color-` 前缀），改 token 时两边同步。
+- **「1:1」= 渲染结果与设计稿一致**，不是照搬设计稿源码；Doop frame 拆成 `ui/` 组件（对应画布组件，见各组件的 `code` 字段）+ 页面组件 + 本页 `*.module.css` 后移植。
 
 
 
@@ -25,13 +26,10 @@ Volo —— LanX 出品的虚拟制作桌面工具（**Tauri 2 + React**，UI �
 
 ## 约定
 
-- 在 Claude Code 或其他 AI 平台执行任务时，一旦发现当前操作会触及 UI 更改，**立刻停下来提醒用户**，并询问：
-  1. 当前操作已涉及 UI 更改，是否要移到 Claude Design 里执行？
-  2. 是否需要把本次要改的部分提取出来，整理成可交给 Claude Design 的 Prompt？
-  用户确认前，不要动手改 UI；可继续推进非 UI 部分（业务逻辑 / Rust / 接线等）。
+- 执行任务时一旦发现会触及 UI 视觉或布局，**先停下来提醒用户**，并询问：是否先在 Doop 画布上把这部分设计出来（或更新已有 frame），确认后再移植到代码？用户确认前不要直接改代码里的 UI；可继续推进非 UI 部分（业务逻辑 / Rust / 接线等）。
 - 业务逻辑放服务层 / Rust crates，`src-tauri` 只做 transport 翻译；新功能从设计阶段就考虑 CLI 暴露（沿用 LMT 的 CLI 底座契约，见 `../led-mesh-toolkit/CLAUDE.md`）。
 - 视觉/主题规范见上「设计系统」节；补充：颜色/间距一律取设计稿 token 值（不自造）；CJK 排版 mono 仅用于标识符、行高放宽。
-- **所有 UI 更改必须在 Claude Design 里完成**（设计 / 迭代 → handoff），本仓只做确认后的 1:1 移植，禁止在 Claude Code / Cursor / 其他 AI 平台里直接改 UI 视觉或布局。
+- **所有 UI 设计必须在 Doop 画布上完成**（Claude Code + Doop MCP 设计 / 迭代 → 用户确认），本仓只做确认后的 1:1 移植，禁止跳过设计稿直接在代码里改 UI 视觉或布局。
 
 
 
