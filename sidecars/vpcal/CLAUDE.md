@@ -44,29 +44,6 @@ vpcal capture delay-cal --config session.json --result result.json \
 AI_AGENT=1 vpcal quick run session.json  # agent mode: defaults to JSON output
 ```
 
-## Project layout
-
-```
-vpcal/
-├── pyproject.toml              scikit-build-core + project metadata
-├── CMakeLists.txt              top-level CMake (FetchContent for Ceres/Eigen/pybind11)
-├── src/
-│   ├── vpcal/                  Python package
-│   │   ├── cli/                Click CLI adapter (main.py = entry, one file per subcommand)
-│   │   ├── core/               Business logic (solver, pipeline, detector, transforms, etc.)
-│   │   ├── models/             Pydantic v2 data models (session, calibration, screen, lens, ...)
-│   │   ├── io/                 File I/O (tracking CSV/JSON, screen JSON/OBJ, OpenTrackIO export)
-│   │   └── qa/                 Quality assurance (reprojection analysis, coverage metrics)
-│   └── vpcal_solver/           C++ Ceres solver + pybind11 bindings
-│       ├── solver.{h,cpp}      C++ solver core
-│       ├── cost_functions.h    Ceres cost functors (reprojection residual)
-│       └── bindings.cpp        pybind11 module (_vpcal_solver)
-├── tests/
-│   ├── unit/                   Pure unit tests (no file I/O, no subprocess)
-│   └── integration/            Pipeline & CLI integration tests
-└── docs/                       Project docs (exit codes, schema versions, capture workflow)
-```
-
 ## Architecture
 
 ### Pipeline (`core/pipeline.py`)
@@ -97,33 +74,9 @@ All subcommands follow `CLI_DESIGN_SPEC.md`:
 - Deterministic exit codes (see `docs/exit-codes.md`): 0=success, 1=runtime, 2=arg, 3=config, 5=resource, 6=precondition, 7=timeout, 9=partial
 - `vpcal manifest` emits the contract manifest (canonical operation_id → CLI command mapping)
 
-## Key data models
-
-| Model | File | Role |
-|-------|------|------|
-| `SessionConfig` | `models/session.py` | Top-level input: images + tracking + screen + lens + solver config |
-| `CalibrationResult` | `models/calibration.py` | Top-level output: solved transforms + quality + diagnostics |
-| `LensProfile` | `models/lens.py` | Camera intrinsics + Brown-Conrady distortion (5-param) |
-| `ScreenDefinition` | `models/screen.py` | LED screen geometry (flat/curved panels, marker grid layout) |
-| `Observation` | `core/observations.py` | A single 2D-3D correspondence (marker_id, image point, frame_id) |
-
-All models are Pydantic v2 `BaseModel` subclasses with full JSON Schema support (`vpcal schema`).
-
 ## Gotchas
 
 - The C++ solver module (`_vpcal_solver`) requires CMake + a C++17 compiler + internet (FetchContent pulls Ceres/Eigen). If the build fails or is skipped, everything still works via scipy — tests explicitly cover both paths (`tests/integration/test_solver_fallback.py`).
 - `vpcal simulate` produces synthetic data with `observations.jsonl` — the pipeline detects this file and skips image detection, enabling solver verification to < 0.01 px RMS.
 - Screen definitions can be JSON (from `vpcal screen create`) or OBJ mesh (from `vpcal screen import`).
 - The project's reference specs live in the parent workspace at `../docs/` (OpenTrackIO, OpenLensIO, OpenCV conversion math, CLI design spec).
-
-## Relation to the parent workspace
-
-This repo lives inside the `calibration/` workspace umbrella but is a **standalone git repo**. The parent workspace provides read-only reference material:
-
-| Parent path | What vpcal uses it for |
-|------------|----------------------|
-| `../docs/CLI_DESIGN_SPEC.md` | The CLI contract this project implements |
-| `../docs/vpcal_phase1_implementation_spec.md` | The spec this Phase 1 was built from |
-| `../docs/OpenLensIO-Lens-Model-Version-1-0-0.md` | Lens distortion model definition |
-| `../docs/OpenCV_to_OpenTrackIO.md` | OpenCV ↔ OpenLensIO parameter conversion |
-| `../ris-osvp-metadata-camdkit/` | Canonical OpenTrackIO data model (cross-referenced for export) |

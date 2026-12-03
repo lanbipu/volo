@@ -8,8 +8,6 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 This is the **producer** counterpart to the rest of the parent VP-calibration workspace: `../opentrackio-cpp` is the *consumer*, `../ris-osvp-metadata-camdkit` (camdkit) is the *data-model authority*, and the authoritative specs live in `../docs/` (`freed-doc.md` Appendix A/B for the FreeD encoder, `OpenTrackIO.md` / `OpenTrackIO_JSON_schema.json`, and `CLI_DESIGN_SPEC.md` — the house CLI standard this project obeys).
 
-Unlike its sibling sub-projects, **`tracksim` is its own git repo** (`github.com/lanbipu/tracksim`, branch `main`); the parent workspace's "not under git" note does not apply here.
-
 ## Build, test, run
 
 Python **≥ 3.11** (`tomllib`, PEP 604 unions). The suite relies on an **editable install** — `conftest.py` deliberately does no `sys.path` hacking, and `test_install_smoke.py` asserts the package is genuinely installed.

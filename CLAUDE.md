@@ -46,11 +46,8 @@ Volo —— LanX 出品的虚拟制作桌面工具（**Tauri 2 + React**，UI �
 
 前端结构（LAN-20，方案见 `docs/architecture/frontend-structure.md`，已用 `git add -f` 入库）：
 
-- `src/{app,ui,features,lib,windows,api}`：`app/` 外壳 + 页面表、`ui/` design system 组件（无业务）、`features/<域>/{model,ui}`（Zustand store + TanStack Query + 页面）、`lib/` 通用工具与 Tauri 事件桥。规则由 `pnpm lint` 强制：不写 `@ts-nocheck` / `window.*` 全局；`invoke` / `listen` 只在 `api/`（及 `lib/events.ts`）；跨 feature 只 import 对方 `index`；页面样式只用 `*.module.css`，禁 `!important` 与字面色值；**新 handoff 不再叠皮肤层**。
-- `windows/` 是独立窗口（如上屏 pattern player，`#/pattern-player`）；`api/` 是类型化 Tauri 命令封装，经别名 `@/api` 引用。
+- 页面样式只用 `*.module.css`；**新 handoff 不再叠皮肤层**；其余分层 / 导入规则由 `pnpm lint` 强制（`eslint.config.js`、`.stylelintrc.json`）。
 - 旧壳 `src/volo/` 已删除（LAN-35），`pnpm lint` 禁止重建。
-
-Rust `crates/`（cache-core、mesh-* 等）+ `src-tauri`（约 210 个 Tauri command，见 `lib.rs` invoke_handler）、Python/C++ sidecar 在 `sidecars/`。
 
 ## 开发 / 构建（实测）
 

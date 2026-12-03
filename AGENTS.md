@@ -1,22 +1,22 @@
 # AGENTS.md
 
-Volo —— LanX 出品的虚拟制作桌面工具（**Tauri 2 + React**，界面按 Claude Design 原型 1:1 自定义 CSS 移植）。本仓是单一 monorepo，设计文档与代码同仓。
+Volo —— LanX 出品的虚拟制作桌面工具（**Tauri 2 + React**，界面按 Doop 设计稿 1:1 自定义 CSS 移植）。本仓是单一 monorepo，设计文档与代码同仓。
 
 > 本文件与 `CLAUDE.md` 同步。两者冲突时以 `CLAUDE.md` 为准，并顺手把本文件改齐。
 
-## 设计系统：Claude Design 1:1 自定义实现
+## 设计系统：Doop 设计 + 1:1 自定义实现
 
-- **UI 流程**：先在 Claude Design（claude.ai/design）设计 / 迭代 → handoff（HTML/JSX 原型 + 它自带的 design token CSS），本仓照确认后的设计稿用**全自定义 CSS 1:1 移植**实现，不接 `@react-spectrum/s2` 组件库。
+- **UI 流程**（2026-12-03 起）：在 Doop 画布「Volo UI 重设计（LAN-36）」上设计 / 迭代（由 Claude Code 通过 Doop MCP 操作）→ 设计稿确认后，本仓用**全自定义 CSS 1:1 移植**实现，不接 `@react-spectrum/s2` 组件库。不再使用 Claude Design。
 - **全部模块都走这条路**。React Spectrum 2 只作**视觉参考**（间距 / 字阶 / 状态色这类设计直觉可以借鉴），代码里不引入其组件。
-- 暗 / 亮双主题走原型自带的 `data-theme` 属性 + CSS 变量机制；中文回退思源黑体；状态三通道（色 + 图标 + 文字）。
+- 暗 / 亮双主题走 `data-theme` 属性 + CSS 变量机制（不是 RS2 的 `colorScheme` Provider）；中文回退思源黑体；状态三通道（色 + 图标 + 文字）。
+- **design system 基准**：Runyard（`ry-` 类前缀，`data-theme` + `data-ry-density`）。`src/ui/tokens.json` 是 token 源，`pnpm tokens` 生成 `src/ui/tokens.css`（不手改，`pnpm lint` 会校验）。Doop 画布的 token 名与 `src/ui/tokens.css` 完全一致，改 token 时两边同步。
+- **「1:1」= 渲染结果与设计稿一致**，不是照搬设计稿源码；设计稿拆成 `ui/` 组件（对应画布组件）+ 页面组件 + 本页 `*.module.css` 后移植。
 - 颜色 / 间距一律取设计稿 token 值，不自造；CJK 排版 mono 仅用于标识符、行高放宽。
 
 ## 约定
 
-- **所有 UI 更改必须在 Claude Design 里完成**（设计 / 迭代 → handoff），本仓只做确认后的 1:1 移植。禁止在任何 AI 编码平台里直接改 UI 视觉或布局。
-- 执行任务时一旦发现当前操作会触及 UI 更改，**立刻停下来提醒用户**，并询问：
-  1. 当前操作已涉及 UI 更改，是否要移到 Claude Design 里执行？
-  2. 是否需要把本次要改的部分提取出来，整理成可交给 Claude Design 的 Prompt？
+- **所有 UI 设计必须在 Doop 画布上完成**（Claude Code + Doop MCP 设计 / 迭代 → 用户确认），本仓只做确认后的 1:1 移植。禁止在任何 AI 编码平台里跳过设计稿直接改 UI 视觉或布局。
+- 执行任务时一旦发现当前操作会触及 UI 视觉或布局，**立刻停下来提醒用户**，并询问：是否先在 Doop 画布上把这部分设计出来（或更新已有 frame），确认后再移植到代码？
 
   用户确认前不要动手改 UI；可继续推进非 UI 部分（业务逻辑 / Rust / 接线等）。
 - 业务逻辑放服务层 / Rust crates，`src-tauri` 只做 transport 翻译；新功能从设计阶段就考虑 CLI（`voloctl`）暴露。
@@ -33,12 +33,12 @@ Volo —— LanX 出品的虚拟制作桌面工具（**Tauri 2 + React**，界�
 - 前端 `src/`：`app/` 外壳 + 页面表、`ui/` design system 组件、`features/<域>/{model,ui}` 页面与状态、`lib/` 通用工具、`windows/` 独立窗口、`api/` 类型化命令封装（方案见 `docs/architecture/frontend-structure.md`）。
 - Rust `crates/`（cache-core、mesh-*、volo-shared、volo-cli）+ `src-tauri`（约 210 个 Tauri command，见 `src-tauri/src/lib.rs` 的 invoke_handler）。
 - Python / C++ sidecar 在 `sidecars/`（mesh-vba、vpcal、tracksim）。
-- 规则由 `pnpm lint` 强制：不写 `@ts-nocheck` / `window.*` 全局；`invoke` / `listen` 只在 `api/`（及 `lib/events.ts`）；跨 feature 只 import 对方 `index`；页面样式只用 `*.module.css`，禁 `!important` 与字面色值。
+- 规则由 `pnpm lint` 强制：不写 `@ts-nocheck` / `window.*` 全局；`invoke` / `listen` 只在 `api/`（及 `lib/events.ts`）；跨 feature 只 import 对方 `index`；页面样式只用 `*.module.css`，禁 `!important` 与字面色值。另外：**新 handoff 不再叠皮肤层**；旧壳 `src/volo/` 已删除（LAN-35），lint 禁止重建。
 - 整改待办与优先级：`docs/architecture/remediation-backlog.md`。
 
 ## 开发 / 构建（实测）
 
-- 前端验证：`pnpm exec tsc --noEmit` + `pnpm exec vite build`；后端快验：`cargo check --manifest-path src-tauri/Cargo.toml`。无 ESLint / Prettier / husky，`tsc --noEmit` 即前端 lint。
+- 前端验证：`pnpm exec tsc --noEmit` + `pnpm lint`（ESLint + Stylelint + 前端结构检查 + token 校验）+ `pnpm test`（Vitest）+ `pnpm exec vite build`；后端快验：`cargo check --manifest-path src-tauri/Cargo.toml`。
 - 跑原生 App：`pnpm tauri dev`（devUrl :1420）。在 git worktree 里 `target/` 是空的会从头编，可把 `CARGO_TARGET_DIR` 指到主仓的 `target/` 复用热缓存。
 - `tauri dev` 后台 detached 启动时**不会**自动重编 Rust 改动，改了 `src-tauri` 要手动重启：`./scripts/restart-dev.sh`（日志写到仓库根目录 `volo-dev.log`，已忽略）。
 - UI 改动必须在**原生 App** 里实测：浏览器被 `isTauri()` 拦在门外。
@@ -53,6 +53,8 @@ Volo —— LanX 出品的虚拟制作桌面工具（**Tauri 2 + React**，界�
 ## 机器拓扑 / DDC 凭据
 
 - 两台测试机是 workgroup，本地账户互不信任，整套 DDC 凭据注入机制因此存在。细节见 `CLAUDE.md` 同名一节。
+- DDC 凭据机制（三路注入、Mode A/B 同服务器互斥、svc 账户生命周期）改动前先向用户确认，不要凭猜测改凭据逻辑。
+- Bootstrap（USB 包）只建立 SSH 管理能力，不含凭据注入。
 
 ## Cursor Cloud specific instructions
 
